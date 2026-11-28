@@ -135,6 +135,54 @@ class Collections:
         collections_dialog.show(FreeCAD.ActiveDocument)
 
 
+def _selected_raw_models():
+    """Imported files (models in Raw) that are selected in the tree, themselves or by one of
+    their objects."""
+    from . import sets
+    from .links import model_root
+    found = []
+    for obj in FreeCADGui.Selection.getSelection():
+        root = model_root(obj)
+        if root is not None and sets.is_raw(root) and root.Name not in [r.Name for r in found]:
+            found.append(root)
+    return found
+
+
+class DetachFile:
+    """Remove an imported file from the document (the file itself is not touched)."""
+
+    def GetResources(self):
+        return {
+            "Pixmap": paths.ICON_DETACH,
+            "MenuText": "Detach file",
+            "ToolTip": "Remove the imported file selected in the tree from the document. The "
+                       "file on disk stays; sets that took buildings from it keep working",
+        }
+
+    def IsActive(self):
+        return bool(FreeCADGui.Selection.getSelection()) and bool(_selected_raw_models())
+
+    def Activated(self):
+        from PySide import QtWidgets
+
+        from . import fc_selection, sets
+        roots = _selected_raw_models()
+        answer = QtWidgets.QMessageBox.question(
+            FreeCADGui.getMainWindow(), "Detach file",
+            "Remove %s from the document?\n\n%s\nThe files on disk are not touched. Sets "
+            "keep the buildings they took." % (
+                ", ".join(r.Label for r in roots),
+                "".join("%s still shows %d city objects that are in no set.\n"
+                        % (r.Label, len(fc_selection.universe(r))) for r in roots)))
+        if answer != QtWidgets.QMessageBox.Yes:
+            return
+        FreeCADGui.Selection.clearSelection()
+        for root in roots:
+            label = root.Label
+            sets.detach(root)
+            FreeCAD.Console.PrintMessage("openGeoBIM: %s detached\n" % label)
+
+
 class ExtractSelection:
     """Move the selected buildings into a set of their own."""
 
@@ -142,9 +190,9 @@ class ExtractSelection:
         return {
             "Pixmap": paths.ICON_EXTRACT,
             "MenuText": "Extract selection to a set...",
-            "ToolTip": "Move the selected buildings out of their files into a new set. A set "
-                       "may take buildings from several files. This cannot be undone; the "
-                       "source files stay unchanged",
+            "ToolTip": "Move the selected buildings into a new set: one flat model, whatever "
+                       "files the buildings come from. This cannot be undone; the source "
+                       "files stay unchanged",
         }
 
     def IsActive(self):
@@ -154,15 +202,15 @@ class ExtractSelection:
     def Activated(self):
         from PySide import QtWidgets
 
-        from . import details, sets, table_dialog
+        from . import details, fc_selection, sets, table_dialog
         doc = FreeCAD.ActiveDocument
         scope = sets.scope(doc)
         lines = ["%d from %s" % (count, table_dialog.model_label(root)) for root, count in scope]
         name, ok = QtWidgets.QInputDialog.getText(
             FreeCADGui.getMainWindow(), "Extract selection to a set",
-            "%d city objects are selected:\n    %s\n\nThey move out of their files into a new "
-            "set (also those outside the current view).\nThis cannot be undone; the source "
-            "files stay unchanged.\n\nName of the set:"
+            "%d city objects are selected:\n    %s\n\nThey move into a new set (also those "
+            "outside the current view).\nThis cannot be undone; the source files stay "
+            "unchanged.\n\nName of the set:"
             % (sum(count for _, count in scope), "\n    ".join(lines)))
         if not ok:
             return
@@ -171,7 +219,8 @@ class ExtractSelection:
         except (ValueError, details.DetailsError) as error:
             FreeCAD.Console.PrintError("openGeoBIM: %s\n" % error)
             return
-        FreeCAD.Console.PrintMessage("openGeoBIM: set \"%s\" created\n" % group.Label)
+        FreeCAD.Console.PrintMessage("openGeoBIM: set \"%s\" created with %d city objects\n"
+                                     % (group.Label, len(fc_selection.universe(group))))
 
 
 class LoadDetails:
@@ -390,7 +439,8 @@ class Help:
 # Saving and loading documents are FreeCAD's own commands (File menu, standard toolbar);
 # the CityGML export will join the File section.
 SECTIONS = (
-    ("File", (("OpenGeoBIM_ImportCityGML", ImportCityGML),)),
+    ("File", (("OpenGeoBIM_ImportCityGML", ImportCityGML),
+              ("OpenGeoBIM_DetachFile", DetachFile))),
     ("Layers", ()),
     ("Select", (("OpenGeoBIM_Select", SelectMode),
                 ("OpenGeoBIM_InvertSelection", InvertSelection),

@@ -48,7 +48,7 @@ The commands are grouped in sections, each a toolbar and a block of the menu:
 
 | Section | Commands |
 | --- | --- |
-| File | Import CityGML (one or several files) |
+| File | Import CityGML (one or several files), Detach file |
 | Select | Select (drag an area, click buildings), Invert selection, Clear selection, Collections |
 | Transform | Extract selection to a set |
 | Details | Load details of the selected buildings of an overview |
@@ -80,26 +80,38 @@ yellow in an overview and is saved with the document.
 
 ### Sets
 
-*Extract selection to a set* moves the selected buildings out of the imported
-files into a set of their own:
+*Extract selection to a set* moves the selected buildings into a model of
+their own:
 
-    Raw                           imported files
+    Raw                      imported files
       640_5358.gml
       642_5358.gml
     Sets
-      Old town                    a set, here with buildings from two files
-        640_5358.gml [Old town]
-        642_5358.gml [Old town]
+      Old town               a set: one flat model
+        GroundSurface        one mesh per surface type, whatever file a building is from
+        RoofSurface
+        WallSurface
+        Details - Old town   buildings of the set that were loaded as CAD objects
 
-- Extracting **moves**: the buildings leave the file they were in, nothing is
+- Extracting **moves**: the buildings leave the model they were in, nothing is
   duplicated. Hide *Raw* (eye symbol in the tree) to see a set on its own.
-- A set may take buildings from several files - this is how tiles are merged.
-  Inside the set they stay grouped by file, because details and attributes are
-  read from that file.
+- A set is **flat**. It may take buildings from several files - this is how
+  tiles are merged - and does not show which file a building came from. It
+  remembers that internally, because details and attributes are read from the
+  files.
 - A set is a model like any other: select in it, load details on demand, list
   it in the data table, or extract a smaller set from it.
-- Extracting **cannot be undone**. The source files are never changed;
-  importing a file again brings everything back.
+- Extracting **cannot be undone**. The files are never changed; importing a
+  file again brings everything back.
+- Two buildings with the same gml:id from different files cannot be in one set.
+
+### Attached files
+
+Importing a file attaches it: the document shows it, the data stays in the
+file. *Detach file* removes an imported file from the document again (select
+it in the tree first). Sets keep the buildings they took and keep working,
+because a set holds its sources itself - as long as the files stay where they
+are. Data is copied only when a set is exported (planned).
 
 ### Data table
 

@@ -14,7 +14,7 @@ import FreeCAD
 import FreeCADGui
 from PySide import QtCore, QtWidgets
 
-from . import details
+from . import details, model_data
 
 MAX_ROWS = 5000
 ASK_BEFORE_LOADING = 200
@@ -179,21 +179,16 @@ class DataTableDialog(QtWidgets.QDialog):
         if root is None:
             return
         try:
-            index = details.open_index(root)
+            for type_name, n in model_data.types(root).items():
+                self.type_box.addItem(type_name if n is None else "%s (%d)" % (type_name, n),
+                                      type_name)
+            box = model_data.extent(root)
         except details.DetailsError as error:
             self._fail(str(error))
             return
-        try:
-            for type_name, n in index.types().items():
-                self.type_box.addItem(type_name if details.members(root) is not None
-                                      else "%s (%d)" % (type_name, n), type_name)
-            src = index.source
-            if src["xmin"] is not None:
-                self.area_edit.setPlaceholderText(
-                    "x min, y min, x max, y max - file extent: %.0f %.0f %.0f %.0f"
-                    % (src["xmin"], src["ymin"], src["xmax"], src["ymax"]))
-        finally:
-            index.close()
+        if box is not None:
+            self.area_edit.setPlaceholderText(
+                "x min, y min, x max, y max - extent of the files: %.0f %.0f %.0f %.0f" % box)
         self.load_button.setEnabled(details.is_overview_model(root))
         self.refresh()
 
@@ -202,15 +197,10 @@ class DataTableDialog(QtWidgets.QDialog):
         if root is None:
             return
         try:
-            filters = self.filters()
-            index = details.open_index(root)
+            self.rows, total = model_data.features(root, limit=MAX_ROWS, **self.filters())
         except (ValueError, details.DetailsError) as error:
             self._fail(str(error))
             return
-        try:
-            self.rows, total = details.model_features(root, index, limit=MAX_ROWS, **filters)
-        finally:
-            index.close()
         flat = [flatten(r) for r in self.rows]
         extra = sorted({key for f in flat for key in f})
         self.table.setSortingEnabled(False)
@@ -256,8 +246,7 @@ class DataTableDialog(QtWidgets.QDialog):
     def listed_tops(self) -> List[str]:
         """Top-level city objects of everything the filter lists (not only the shown rows)."""
         root = self.root()
-        with details.open_index(root) as index:
-            rows, _ = details.model_features(root, index, **self.filters())
+        rows, _ = model_data.features(root, **self.filters())
         return list(dict.fromkeys(r["top"] for r in rows))
 
     def select_listed(self, mode: str) -> None:

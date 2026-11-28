@@ -318,7 +318,7 @@ class ImportTest(unittest.TestCase):
         own = {k: fc_overview.facet_range(o, top) for k, o in meshes.items()}
         (created,) = details.load_details(root, [top])
         self.assertEqual((created.GmlId, created.FeatureType), (top, "bldg:Building"))
-        self.assertEqual(created.getParentGroup().Label, "Details")
+        self.assertEqual(created.getParentGroup().Label, "Details - " + root.Label)
         self.assertEqual(details.loaded(root), [top])
         part = by_gml_id(self.doc, "BU_69381AL50_1")
         self.assertTrue(part.CheckFindings)                     # findings come from the index
@@ -531,8 +531,8 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(len(sel.highlighted_objects(root)), 6)
         self.assertEqual(details.top_of(by_gml_id(self.doc, "B2_P1")), "B2")
 
-    def test_extract_selection_moves_buildings_into_a_set(self):
-        from freecad.opengeobim import details, fc_overview, fc_selection as sel, sets
+    def test_extract_selection_moves_buildings_into_one_flat_set(self):
+        from freecad.opengeobim import details, fc_overview, fc_selection as sel, model_data, sets
         from freecad.opengeobim.fc_document import CONTAINER_PROPERTY
         self.run_import("ogc/historicalSuccession_CityGML_3.0_LOD2_Versioning.gml", overview=True)
         self.run_import("v1_lod2_xlink_solid.gml", overview=True)
@@ -540,92 +540,137 @@ class ImportTest(unittest.TestCase):
         raw = lyon.getParentGroup()
         self.assertEqual((raw.Label, getattr(raw, CONTAINER_PROPERTY)), ("Raw", "Raw"))
         self.assertEqual(v1.getParentGroup().Name, raw.Name)        # one Raw group for all files
+        self.assertTrue(sets.is_raw(lyon))
         a, b, c, d = sel.universe(lyon)
 
-        def facets(root):
-            return {o.SurfaceType: o.Mesh.CountFacets for o in root.Group if fc_overview.is_overview(o)}
+        def meshes(root):
+            return {o.SurfaceType: o for o in root.Group if fc_overview.is_overview(o)}
 
-        def area(root):
-            return sum(o.Mesh.Area for o in root.Group if fc_overview.is_overview(o))
-        before_facets, before_area = facets(lyon), area(lyon)
+        def facet_points(mesh, gml_id):
+            first, end = fc_overview.facet_range(mesh, gml_id)
+            return [tuple(mesh.Mesh.Facets[i].Points) for i in range(first, end)]
+        before = {(kind, i): facet_points(m, i) for root in (lyon, v1)
+                  for kind, m in meshes(root).items() for i in m.FeatureIds}
+        total_before = sum(m.Mesh.CountFacets for root in (lyon, v1) for m in meshes(root).values())
         details.load_details(lyon, [a])                             # a is loaded as CAD objects
         loaded_shapes = len(details.shapes_by_top(lyon)[a])
+        loaded_facets = sum(len(v) for (kind, i), v in before.items() if i == a)
         sel.select(lyon, [a, b])
         sel.select(v1, ["B2"])
         self.assertEqual([(r.Label, n) for r, n in sets.scope(self.doc)],
                          [(lyon.Label, 2), (v1.Label, 1)])
         with self.assertRaises(ValueError):
             sets.extract_selection(self.doc, "  ")
-        objects_before = len(self.doc.Objects)
-        group = sets.extract_selection(self.doc, "Old town")
+        target = sets.extract_selection(self.doc, "Old town")
 
-        self.assertEqual((group.Label, group.SetName, group.getParentGroup().Label),
+        # one flat model: meshes per surface type and Details, nothing per file
+        self.assertEqual((target.Label, target.SetName, target.getParentGroup().Label),
                          ("Old town", "Old town", "Sets"))
-        set_lyon, set_v1 = group.Group
-        self.assertEqual((set_lyon.Label, set_lyon.SourceFile, set_lyon.IndexFile),
-                         (lyon.Label + " [Old town]", lyon.SourceFile, lyon.IndexFile))
-        self.assertEqual((set_lyon.OriginEasting, set_lyon.CityGMLVersion), (lyon.OriginEasting, "3.0"))
-        # membership: the set has exactly what was selected, the file the rest
-        self.assertEqual((sel.universe(set_lyon), sel.universe(lyon)), ([a, b], [c, d]))
-        self.assertEqual((sel.universe(set_v1), sel.universe(v1)), (["B2"], ["B1"]))
+        self.assertEqual(sorted(o.Label.split(" (")[0] for o in target.Group),
+                         ["Details - Old town", "GroundSurface", "RoofSurface", "WallSurface"])
+        self.assertFalse(sets.is_raw(target))
+        self.assertEqual(sets.set_models(self.doc), [target])
+        # it remembers its sources and where each building comes from
+        self.assertEqual([s.path for s in model_data.sources(target)], [lyon.SourceFile, v1.SourceFile])
+        self.assertEqual(model_data.member_sources(target), {a: 0, b: 0, "B2": 1})
+        self.assertEqual((sel.universe(target), sel.universe(lyon), sel.universe(v1)),
+                         ([a, b, "B2"], [c, d], ["B1"]))
         self.assertEqual(sel.count(self.doc), 0)
-        # nothing is copied: b's facets moved; a was loaded, so it had none left in the overview
-        moved, left = facets(set_lyon), facets(lyon)
-        for kind, n in before_facets.items():
-            self.assertLess(left[kind], n)
-        self.assertAlmostEqual(area(set_lyon) + area(lyon)
-                               + sum(o.Shape.Area for o in details.shapes_by_top(set_lyon)[a]),
-                               before_area, delta=before_area * 2e-3)
-        for mesh in [o for o in set_lyon.Group if fc_overview.is_overview(o)]:
-            self.assertEqual((list(mesh.FeatureIds), mesh.FacetIndexValid), ([b], True))
-            self.assertEqual(fc_overview.facet_range(mesh, b), (0, mesh.Mesh.CountFacets))
-        for mesh in [o for o in lyon.Group if fc_overview.is_overview(o)]:
-            self.assertEqual(sorted(mesh.FeatureIds), sorted([c, d]))
-        # the loaded building moved as it is, with its details bookkeeping
-        self.assertEqual((details.loaded(set_lyon), details.loaded(lyon)), ([a], []))
-        self.assertEqual(len(details.shapes_by_top(set_lyon)[a]), loaded_shapes)
-        self.assertEqual(details.top_of(by_gml_id(self.doc, a)), a)
-        self.assertEqual(len(self.doc.Objects), objects_before + 2 + 2 + 3 + 1 + 1)
-        #   Sets + set group, two models, three meshes (lyon), one mesh (v1 roof), Details group
-        # the set works like any model: details on demand, area selection, table rows
-        self.assertEqual(details.load_details(set_lyon, [b])[0].GmlId, b)
-        self.assertEqual(details.load_details(set_lyon, [c]), [])   # c is not in the set
+        # nothing is copied or lost: every facet is in exactly one place, unchanged
+        after = meshes(target)
+        self.assertEqual(list(after["RoofSurface"].FeatureIds), [b, "B2"])      # a is loaded
+        self.assertEqual(list(after["WallSurface"].FeatureIds), [b])            # B2 has no walls
+        for kind, mesh in after.items():
+            self.assertTrue(mesh.FacetIndexValid)
+            for gml_id in mesh.FeatureIds:
+                self.assertEqual(facet_points(mesh, gml_id), before[(kind, gml_id)])
+        for root in (lyon, v1):
+            for kind, mesh in meshes(root).items():
+                for gml_id in mesh.FeatureIds:
+                    self.assertEqual(facet_points(mesh, gml_id), before[(kind, gml_id)])
+        total_after = sum(m.Mesh.CountFacets for root in (lyon, v1, target) for m in meshes(root).values())
+        self.assertEqual(total_after, total_before - loaded_facets)
+        # the loaded building moved as it is
+        self.assertEqual((details.loaded(target), details.loaded(lyon)), ([a], []))
+        self.assertEqual(len(details.shapes_by_top(target)[a]), loaded_shapes)
+        self.assertEqual(by_gml_id(self.doc, a).getParentGroup().Label, "Details - Old town")
+        # the set works like any model, across its sources
+        self.assertEqual([o.GmlId for o in details.load_details(target, [b, "B2", c])], [b, "B2"])
+        self.assertEqual(details.loaded(target), [a, b, "B2"])
+        self.assertTrue(by_gml_id(self.doc, "B2_P1").Group[0].Shape.isValid())
         self.assertEqual(details.load_details(lyon, [a]), [])       # a is no longer in the file
-        everything = (-1e12, -1e12, 1e12, 1e12)
-        self.assertEqual(sel.select_area(self.doc, everything), 6)
-        self.assertEqual((sel.selected(set_lyon), sel.selected(lyon), sel.selected(set_v1), sel.selected(v1)),
-                         ([a, b], [c, d], ["B2"], ["B1"]))
+        self.assertEqual(sel.select_area(self.doc, (-1e12, -1e12, 1e12, 1e12)), 6)
+        self.assertEqual((sel.selected(target), sel.selected(lyon), sel.selected(v1)),
+                         ([a, b, "B2"], [c, d], ["B1"]))
         sel.select(lyon, [a, c], sel.REPLACE)                       # a model selects only its own
         self.assertEqual(sel.selected(lyon), [c])
-        with details.open_index(set_lyon) as index:
-            rows, total = details.model_features(set_lyon, index, top_level_only=True)
-            self.assertEqual(([r["gml_id"] for r in rows], total), ([a, b], 2))
-            rows, total = details.model_features(set_lyon, index, limit=1)
-            self.assertEqual((len(rows), total), (1, 4))            # two buildings, one part each
-        # a second set can be taken from a set
+        rows, total = model_data.features(target, top_level_only=True)
+        self.assertEqual(([(r["gml_id"], r["source"]) for r in rows], total),
+                         ([(a, 0), (b, 0), ("B2", 1)], 3))
+        rows, total = model_data.features(target, limit=2)
+        self.assertEqual((len(rows), total), (2, 6))                # 3 buildings + 3 parts
+        self.assertEqual(sorted(model_data.types(target)), ["Building", "BuildingPart"])
+        self.assertIsNotNone(model_data.extent(target))
+        # a file that gave buildings away no longer equals its index: no cheap counts
+        self.assertEqual(model_data.types(v1), {"Building": None, "BuildingPart": None})
+        # a smaller set can be taken from a set; it keeps only the sources it needs
         sel.clear(self.doc)
-        sel.select(set_lyon, [b])
+        sel.select(target, ["B2"])
         second = sets.extract_selection(self.doc, "Second")
-        self.assertEqual((sel.universe(second.Group[0]), sel.universe(set_lyon)), ([b], [a]))
-        self.assertEqual([g.Label for g in sets.set_groups(self.doc)], ["Old town", "Second"])
-        self.assertEqual(second.Group[0].Label, lyon.Label + " [Second]")
+        self.assertEqual((sel.universe(second), sel.universe(target)), (["B2"], [a, b]))
+        self.assertEqual([s.path for s in model_data.sources(second)], [v1.SourceFile])
+        self.assertEqual(model_data.member_sources(target), {a: 0, b: 0})
+        self.assertEqual(details.loaded(second), ["B2"])
+        self.assertEqual([m.Label for m in sets.set_models(self.doc)], ["Old town", "Second"])
         sel.clear(self.doc)
         with self.assertRaises(ValueError):
             sets.extract_selection(self.doc, "Empty")
+
+    def test_detached_file_leaves_its_set_working(self):
+        from freecad.opengeobim import details, fc_selection as sel, sets
+        self.run_import("ogc/historicalSuccession_CityGML_3.0_LOD2_Versioning.gml", overview=True)
+        root = self.root()
+        a, b, c, d = sel.universe(root)
+        sel.select(root, [a, b])
+        target = sets.extract_selection(self.doc, "Kept")
+        names = [root.Name] + [o.Name for o in root.Group]
+        self.assertEqual(sets.detach(root), len(names))
+        self.assertTrue(all(self.doc.getObject(n) is None for n in names))
+        self.assertEqual(sel.models(self.doc), [target])
+        self.assertEqual(details.load_details(target, [a])[0].GmlId, a)     # read from the file
+        self.assertEqual(sel.select_area(self.doc, (-1e12, -1e12, 1e12, 1e12)), 2)
+
+    def test_same_id_from_two_files_cannot_share_a_set(self):
+        import shutil
+        from freecad.opengeobim import fc_selection as sel, sets
+        copy = os.path.join(tempfile.mkdtemp(), "copy.gml")
+        shutil.copy(fixture("v1_lod2_xlink_solid.gml"), copy)
+        self.run_import("v1_lod2_xlink_solid.gml", overview=True)
+        self.importer.import_citygml(copy, self.doc, self.scene.Options(overview=True))
+        one, two = sel.models(self.doc)
+        sel.select(one, ["B1"])
+        sel.select(two, ["B1"])
+        objects = len(self.doc.Objects)
+        with self.assertRaises(ValueError) as error:
+            sets.extract_selection(self.doc, "Twice")
+        self.assertIn("same gml:id", str(error.exception))
+        self.assertEqual(len(self.doc.Objects), objects)            # nothing was changed
+        self.assertEqual((sel.selected(one), sel.universe(one)), (["B1"], ["B1", "B2"]))
 
     def test_extract_from_a_full_import_moves_the_cad_objects(self):
         from freecad.opengeobim import details, fc_selection as sel, sets
         self.run_import("v3_versions_interior.gml")
         root = self.root()
         sel.select(root, ["B_A"])
-        group = sets.extract_selection(self.doc, "Variant A")
-        (target,) = group.Group
-        self.assertEqual([o.GmlId for o in target.Group if "GmlId" in o.PropertiesList], ["B_A"])
+        target = sets.extract_selection(self.doc, "Variant A")
+        self.assertEqual([o.Label for o in target.Group], ["Details - Variant A"])
+        self.assertEqual(details.loaded(target), ["B_A"])
         self.assertEqual(by_gml_id(self.doc, "B_A_r0").getParentGroup().GmlId, "B_A_st0")
         self.assertEqual(details.top_of(by_gml_id(self.doc, "B_A_r0")), "B_A")
         self.assertEqual((sel.universe(target), sel.universe(root)), (["B_A"], ["B_E"]))
         self.assertIn("B_E", [o.GmlId for o in root.Group if "GmlId" in o.PropertiesList])
-        self.assertEqual(details.find_object(root, "B_A"), None)
+        self.assertIsNone(details.find_object(root, "B_A"))
+        self.assertEqual(details.find_object(target, "B_A_r0").GmlId, "B_A_r0")
 
     def test_details_report_a_changed_source_in_plain_words(self):
         import shutil

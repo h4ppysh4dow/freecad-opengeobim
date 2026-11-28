@@ -16,7 +16,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 import FreeCAD
 
-from . import details, fc_overview, fc_view
+from . import details, fc_overview, fc_view, model_data
 from .fc_document import add_property
 
 SELECTION_PROPERTY = "SelectedIds"
@@ -73,10 +73,8 @@ def _store(root, ids: List[str]) -> None:
 
 
 def universe(root) -> List[str]:
-    """All top-level city objects of the model, in file order."""
-    with details.open_index(root) as index:
-        rows, _ = details.model_features(root, index, top_level_only=True)
-    return [f["gml_id"] for f in rows]
+    """All top-level city objects of the model, in order."""
+    return model_data.universe(root)
 
 
 def invert(root) -> List[str]:
@@ -113,8 +111,7 @@ def select_area_in_model(root, bbox: Tuple[float, float, float, float], mode: st
     """Select the top-level city objects of ``root`` in ``bbox`` = (xmin, ymin, xmax, ymax),
     given in the coordinates of the file. A city object counts if its bounding box touches
     the area, or with ``inside_only`` if it lies completely inside. Returns the hit count."""
-    with details.open_index(root) as index:
-        rows, _ = details.model_features(root, index, top_level_only=True, bbox=bbox)
+    rows, _ = model_data.features(root, top_level_only=True, bbox=bbox)
     if inside_only:
         rows = [r for r in rows if r["xmin"] >= bbox[0] and r["ymin"] >= bbox[1]
                 and r["xmax"] <= bbox[2] and r["ymax"] <= bbox[3]]

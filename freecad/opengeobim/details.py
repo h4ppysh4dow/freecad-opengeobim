@@ -13,67 +13,29 @@ from typing import Dict, Iterable, List, Optional
 
 import FreeCAD
 
-from . import fc_overview
-from .citygml.index import Index, build_index, open_if_current
-from .fc_document import INDEX_PROPERTY, INDEX_STAMP_PROPERTY, MEMBERS_PROPERTY, ModelBuilder
+from . import fc_overview, model_data
+from .fc_document import ModelBuilder
 from .scene import Options, PlanStats, plan_group
 
 DETAILS_MARKER = "LoadedDetails"
 
 
-class DetailsError(Exception):
-    """Details cannot be loaded; the message says why in plain words."""
+DetailsError = model_data.DataError       # the message says why, in plain words
 
 
 def is_overview_model(root) -> bool:
     return any(fc_overview.is_overview(o) for o in root.Group)
 
 
-def open_index(root) -> Index:
-    """The index of the model ``root``; it is created first if the model has none yet
-    (models imported completely as CAD objects)."""
-    from .importer import check_settings_from_preferences, index_path
-    if INDEX_PROPERTY not in root.PropertiesList:
-        source = root.SourceFile
-        if not os.path.isfile(source):
-            raise DetailsError("The source file %s is no longer there." % source)
-        path = index_path(source)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        index = build_index(source, path, check_settings_from_preferences())
-        ModelBuilder.for_root(root).set_index_file(path, index.stamp())
-        return index
-    index = open_if_current(getattr(root, INDEX_PROPERTY), root.SourceFile)
-    # The index is shared by all documents that imported the file. If the file was replaced
-    # and imported again elsewhere, the index is current but describes another state than
-    # the model in this document.
-    if index is not None and index.stamp() != getattr(root, INDEX_STAMP_PROPERTY, None):
-        index.close()
-        index = None
-    if index is None:
-        raise DetailsError(
-            "The source file %s was moved or changed since the import (or its index was "
-            "deleted). Import the file again." % root.SourceFile)
-    return index
+def open_index(root):
+    """The index of the first (for imported files: the only) source of the model."""
+    return model_data.open_source(model_data.sources(root)[0])
 
 
 def members(root) -> Optional[set]:
-    """Top-level gml:ids this model contains, or ``None`` if it contains its whole file.
-
-    A model stops being its whole file when buildings are extracted into a set: the set
-    holds exactly the extracted ones, the tile they came from the rest."""
-    if MEMBERS_PROPERTY not in root.PropertiesList:
-        return None
-    return set(getattr(root, MEMBERS_PROPERTY))
-
-
-def model_features(root, index, limit: Optional[int] = None, **filters):
-    """``index.features(**filters)`` restricted to what the model ``root`` contains;
-    returns (rows up to ``limit``, total number)."""
-    own = members(root)
-    if own is None:
-        return list(index.features(limit=limit, **filters)), index.count_features(**filters)
-    rows = [r for r in index.features(**filters) if r["top"] in own]
-    return (rows if limit is None else rows[:limit]), len(rows)
+    """Top-level gml:ids this model contains, or ``None`` if it contains its whole file."""
+    ids = model_data.member_ids(root)
+    return None if ids is None else set(ids)
 
 
 def find_object(root, gml_id: str):
@@ -104,7 +66,7 @@ def details_group(root, create: bool = True):
     if not create:
         return None
     group = root.Document.addObject("App::DocumentObjectGroup", "Details")
-    group.Label = "Details"
+    group.Label = "Details - %s" % root.Label      # labels are unique in a FreeCAD document
     group.addProperty("App::PropertyStringList", DETAILS_MARKER, "Overview",
                       "gml:id of the city objects loaded with all details")
     group.setEditorMode(DETAILS_MARKER, ["ReadOnly"])
@@ -130,19 +92,7 @@ def load_details(root, tops: Iterable[str], options: Optional[Options] = None) -
               if t and t not in already and (own is None or t in own)]
     if not wanted:
         return []
-    index = open_index(root)
-    try:
-        groups = index.read_members(wanted)
-        findings: Dict[str, Dict[str, List[str]]] = {}
-        for top in groups:
-            by_feature: Dict[str, List[str]] = {}
-            for part in index.parts(top):
-                messages = [f["message"] for f in index.findings(part["gml_id"])]
-                if messages:
-                    by_feature[part["gml_id"]] = messages
-            findings[top] = by_feature
-    finally:
-        index.close()
+    groups, findings = model_data.read_members(root, wanted)
 
     builder = ModelBuilder.for_root(root)
     target = details_group(root)

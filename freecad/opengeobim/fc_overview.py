@@ -255,31 +255,47 @@ def highlight_features(obj, feature_ids, color) -> int:
     return len(facets)
 
 
-def move_features(obj, feature_ids, doc, parent):
-    """Move the given city objects out of the overview mesh ``obj`` into a new overview mesh
-    below ``parent``; returns the new object, or ``None`` if ``obj`` has none of them.
+def move_features(parts, doc, parent):
+    """Move city objects out of overview meshes into one new overview mesh below ``parent``.
 
-    Nothing is copied: the facets leave ``obj``. The facets keep their order in both meshes.
+    ``parts`` is a list of (overview mesh object, gml:ids to take from it); the objects must
+    show the same surface type. Returns the new object, or ``None`` if nothing was taken.
+    Nothing is copied: the facets leave their meshes. Facets keep their order.
     """
-    if not is_overview(obj) or not obj.FacetIndexValid:
+    merged = None
+    key = None
+    ids: List[str] = []
+    starts: List[int] = []
+    count = 0
+    taken = []
+    for obj, feature_ids in parts:
+        if not is_overview(obj) or not obj.FacetIndexValid:
+            continue
+        wanted = set(feature_ids)
+        own_ids, own_starts = obj.FeatureIds, obj.FacetStarts
+        total = obj.Mesh.CountFacets
+        facets: List[int] = []
+        moved: List[str] = []
+        for i, gml_id in enumerate(own_ids):
+            if gml_id in wanted:
+                first = own_starts[i]
+                end = own_starts[i + 1] if i + 1 < len(own_starts) else total
+                moved.append(gml_id)
+                starts.append(count + len(facets))
+                facets.extend(range(first, end))
+        if not facets:
+            continue
+        part = obj.Mesh.meshFromSegment(facets)       # same order, no segments
+        if merged is None:
+            merged, key = part, obj.SurfaceType
+        else:
+            merged.addMesh(part)
+        ids.extend(moved)
+        count += len(facets)
+        taken.append((obj, moved))
+    if merged is None:
         return None
-    wanted = set(feature_ids)
-    ids, starts = obj.FeatureIds, obj.FacetStarts
-    total = obj.Mesh.CountFacets
-    facets: List[int] = []
-    new_ids: List[str] = []
-    new_starts: List[int] = []
-    for i, gml_id in enumerate(ids):
-        if gml_id in wanted:
-            first = starts[i]
-            end = starts[i + 1] if i + 1 < len(starts) else total
-            new_ids.append(gml_id)
-            new_starts.append(len(facets))
-            facets.extend(range(first, end))
-    if not facets:
-        return None
-    mesh = obj.Mesh.meshFromSegment(facets)           # same order, no segments
-    created = make_layer(doc, parent, obj.SurfaceType, mesh, new_ids, new_starts,
-                         mesh.CountFacets == len(facets))
-    remove_features(obj, new_ids)
+    created = make_layer(doc, parent, key, merged, ids, starts, merged.CountFacets == count)
+    for obj, moved in taken:
+        remove_features(obj, moved)
     return created
