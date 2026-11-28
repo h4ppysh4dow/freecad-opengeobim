@@ -12,13 +12,14 @@ including) ``FacetStarts[i + 1]``; the last one runs to the end of the mesh.
 """
 from __future__ import annotations
 
+from array import array
 from bisect import bisect_right
 from typing import Dict, Iterable, List, Optional, Tuple
 
 import Mesh
 
 from . import fc_view
-from .citygml.triangulate import triangle_area, triangulate
+from .citygml.triangulate import triangle_area, triangulate_checked
 from .fc_document import add_property
 from .scene import FeatureNode, ShapeNode
 
@@ -26,26 +27,46 @@ MM_PER_M = 1000.0
 MIN_TRIANGLE_M2 = 1e-10                 # smaller triangles would be dropped by the mesh kernel
 GROUP_OVERVIEW = "Overview"
 UNTYPED = "Geometry"                    # polygons that belong to no thematic surface
+RAY_BACK_OFF_MM = 50.0                  # start the pick ray this far in front of the hit point
 MARKER = "FacetStarts"                  # property that identifies an overview mesh
+
+
+def single_precision(triangles) -> List[Tuple[float, ...]]:
+    """Corner points in millimetres as the mesh kernel will store them (three per facet).
+
+    The kernel keeps single-precision coordinates and silently drops a facet whose corners
+    coincide after rounding. One dropped facet would shift every later facet index, so such
+    facets are removed here, before the bookkeeping counts them.
+    """
+    flat = array("f")
+    for a, b, c in triangles:
+        flat.extend((a[0] * MM_PER_M, a[1] * MM_PER_M, a[2] * MM_PER_M,
+                     b[0] * MM_PER_M, b[1] * MM_PER_M, b[2] * MM_PER_M,
+                     c[0] * MM_PER_M, c[1] * MM_PER_M, c[2] * MM_PER_M))
+    values = flat.tolist()
+    points = []
+    for i in range(0, len(values), 9):
+        a, b, c = tuple(values[i:i + 3]), tuple(values[i + 3:i + 6]), tuple(values[i + 6:i + 9])
+        if a != b and b != c and a != c:
+            points.extend((a, b, c))
+    return points
 
 
 class _Layer:
     """Facets of one surface type."""
 
     def __init__(self) -> None:
-        self.points: List[Tuple[float, float, float]] = []     # three per facet, millimetres
+        self.points: List[Tuple[float, ...]] = []     # three per facet, millimetres
         self.ids: List[str] = []
         self.starts: List[int] = []
 
-    def add(self, feature_id: str, triangles) -> None:
-        if not triangles:
-            return
-        self.ids.append(feature_id)
-        self.starts.append(len(self.points) // 3)
-        for a, b, c in triangles:
-            self.points.append((a[0] * MM_PER_M, a[1] * MM_PER_M, a[2] * MM_PER_M))
-            self.points.append((b[0] * MM_PER_M, b[1] * MM_PER_M, b[2] * MM_PER_M))
-            self.points.append((c[0] * MM_PER_M, c[1] * MM_PER_M, c[2] * MM_PER_M))
+    def add(self, feature_id: str, triangles) -> int:
+        points = single_precision(triangles)
+        if points:
+            self.ids.append(feature_id)
+            self.starts.append(len(self.points) // 3)
+            self.points.extend(points)
+        return len(points) // 3
 
 
 def _walk(node: FeatureNode) -> Iterable[FeatureNode]:
@@ -59,6 +80,7 @@ class OverviewBuilder:
         self.layers: Dict[str, _Layer] = {}
         self.triangles = 0
         self.failed_polygons = 0          # polygons that could not be triangulated
+        self.approximate_polygons = 0     # not simple (rings cross or touch): shown approximately
 
     def add(self, root: FeatureNode) -> None:
         """Collect the visible polygons of one top-level city object and its parts."""
@@ -70,15 +92,15 @@ class OverviewBuilder:
                 key = shape.semantic_type if shape.role == "surface" else UNTYPED
                 out = by_type.setdefault(key, [])
                 for rings in shape.polygons:
-                    tris = [t for t in triangulate(rings[0], rings[1:])
-                            if triangle_area(t) > MIN_TRIANGLE_M2]
-                    if tris:
-                        out.extend(tris)
-                    else:
+                    tris, exact = triangulate_checked(rings[0], rings[1:])
+                    tris = [t for t in tris if triangle_area(t) > MIN_TRIANGLE_M2]
+                    if not tris:
                         self.failed_polygons += 1
+                    elif not exact:
+                        self.approximate_polygons += 1
+                    out.extend(tris)
         for key, tris in by_type.items():
-            self.layers.setdefault(key, _Layer()).add(root.feature_id, tris)
-            self.triangles += len(tris)
+            self.triangles += self.layers.setdefault(key, _Layer()).add(root.feature_id, tris)
 
     def build(self, doc, parent) -> List[object]:
         """Create one mesh object per surface type below ``parent``."""
@@ -129,3 +151,24 @@ def facet_range(obj, feature_id: str) -> Optional[Tuple[int, int]]:
     starts = obj.FacetStarts
     end = starts[i + 1] if i + 1 < len(starts) else obj.Mesh.CountFacets
     return starts[i], end
+
+
+def feature_at_point(obj, point, direction) -> Optional[str]:
+    """gml:id of the city object hit at ``point`` (document coordinates) of an overview mesh.
+
+    The 3D view reports where a mesh was hit but not which facet. The facet is found again
+    by a short ray through the hit point along the viewing ``direction``.
+    """
+    if not is_overview(obj):
+        return None
+    length = (direction[0] ** 2 + direction[1] ** 2 + direction[2] ** 2) ** 0.5
+    if length == 0.0:
+        return None
+    d = (direction[0] / length, direction[1] / length, direction[2] / length)
+    start = (point[0] - d[0] * RAY_BACK_OFF_MM, point[1] - d[1] * RAY_BACK_OFF_MM,
+             point[2] - d[2] * RAY_BACK_OFF_MM)
+    hits = obj.Mesh.nearestFacetOnRay(start, d)
+    if not hits:
+        return None
+    facet = min(hits, key=lambda i: sum((hits[i][k] - point[k]) ** 2 for k in range(3)))
+    return feature_at(obj, facet)

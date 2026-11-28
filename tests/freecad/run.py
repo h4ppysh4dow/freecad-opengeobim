@@ -271,6 +271,42 @@ class ImportTest(unittest.TestCase):
             FreeCAD.closeDocument(other.Name)
         self.assertAlmostEqual(roof.Mesh.Area / MM2_PER_M2, cad, delta=cad * 2e-3)
 
+    def test_facets_that_collapse_in_single_precision_do_not_shift_the_index(self):
+        # Found in review: 20 km from the origin a 1 mm edge collapses in single precision;
+        # the mesh kernel drops that facet and every later facet index would be off by one.
+        from freecad.opengeobim import fc_overview
+        from freecad.opengeobim.scene import FeatureNode, ShapeNode
+        far = 20000.0
+
+        def node(gml_id, x, tiny):
+            rings = [[(x, 0.0, 0.0), (x + (0.0005 if tiny else 5.0), 0.0, 0.0), (x, 5.0, 0.0)]]
+            good = [[(x, 10.0, 0.0), (x + 5.0, 10.0, 0.0), (x, 15.0, 0.0)]]
+            shape = ShapeNode(gml_id, gml_id, "surface", "RoofSurface", 2, [rings, good])
+            return FeatureNode(gml_id, gml_id, gml_id, "Building", shapes=[shape])
+        builder = fc_overview.OverviewBuilder()
+        builder.add(node("A", far, True))          # first facet of A collapses
+        builder.add(node("B", far + 10.0, False))
+        root = self.doc.addObject("App::DocumentObjectGroup", "R")
+        (mesh,) = builder.build(self.doc, root)
+        self.assertTrue(mesh.FacetIndexValid)
+        self.assertEqual((mesh.Mesh.CountFacets, builder.triangles), (3, 3))
+        self.assertEqual([fc_overview.feature_at(mesh, i) for i in range(3)], ["A", "B", "B"])
+        self.assertEqual(fc_overview.facet_range(mesh, "A"), (0, 1))
+        self.assertEqual(fc_overview.facet_range(mesh, "B"), (1, 3))
+
+    def test_pick_point_leads_to_the_city_object(self):
+        from freecad.opengeobim import fc_overview
+        self.run_import("v1_lod2_xlink_solid.gml", overview=True)
+        roof = [o for o in self.doc.Objects
+                if fc_overview.is_overview(o) and o.SurfaceType == "RoofSurface"][0]
+        self.assertEqual(sorted(roof.FeatureIds), ["B1", "B2"])
+        for gml_id in roof.FeatureIds:
+            first, _end = fc_overview.facet_range(roof, gml_id)
+            a, b, c = roof.Mesh.Facets[first].Points
+            centre = tuple((a[k] + b[k] + c[k]) / 3.0 for k in range(3))
+            self.assertEqual(fc_overview.feature_at_point(roof, centre, (0.3, 0.2, -1.0)), gml_id)
+        self.assertIsNone(fc_overview.feature_at_point(roof, (-1e6, -1e6, 0.0), (0.0, 0.0, -1.0)))
+
     def test_overview_keeps_holes_and_skips_hidden_duplicates(self):
         from freecad.opengeobim import fc_overview
         self.run_import("v1_lod2_xlink_solid.gml", overview=True, solids=True)

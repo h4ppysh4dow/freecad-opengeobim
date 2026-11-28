@@ -57,6 +57,26 @@ def _inside(p: P2, a: P2, b: P2, c: P2) -> bool:
     return _cross(a, b, p) >= 0.0 and _cross(b, c, p) >= 0.0 and _cross(c, a, p) >= 0.0
 
 
+def _in_cone(apex: P2, left: P2, right: P2, q: P2) -> bool:
+    """True if ``q`` lies strictly inside the corner of the counter-clockwise triangle
+    (apex, left, right) at ``apex``: an edge from the apex towards ``q`` enters the triangle."""
+    return _cross(apex, left, q) > 0.0 and _cross(apex, q, right) > 0.0
+
+
+def _leaves_into_interior(pts: List[P2], ring: List[int], k: int, target: P2) -> bool:
+    """True if the segment from position ``k`` of ``ring`` to ``target`` starts inside the
+    polygon. The polygon's interior is on the left of the ring (outer ring counter-clockwise,
+    holes clockwise). A ring that was already bridged visits some vertices twice; each visit
+    has its own corner, and a bridge must leave through the corner of the visit it is
+    attached to. Leaving along a ring edge does not count as inside."""
+    v = pts[ring[k]]
+    before, after = pts[ring[k - 1]], pts[ring[(k + 1) % len(ring)]]
+    left_of_in, left_of_out = _cross(before, v, target) > 0.0, _cross(v, after, target) > 0.0
+    if _cross(before, v, after) >= 0.0:      # convex or straight corner
+        return left_of_in and left_of_out
+    return left_of_in or left_of_out         # reflex corner
+
+
 def _bridge(outer: List[int], hole: List[int], pts: List[P2], blockers: List[List[int]]) -> List[int]:
     """Outer ring with ``hole`` spliced in through a bridge between two visible vertices."""
     best = None
@@ -66,6 +86,9 @@ def _bridge(outer: List[int], hole: List[int], pts: List[P2], blockers: List[Lis
                 continue
             d = (pts[h][0] - pts[o][0]) ** 2 + (pts[h][1] - pts[o][1]) ** 2
             if best is not None and d >= best[0]:
+                continue
+            if not (_leaves_into_interior(pts, hole, hi, pts[o]) and
+                    _leaves_into_interior(pts, outer, oi, pts[h])):
                 continue
             visible = True
             for ring in blockers:
@@ -88,10 +111,19 @@ def _bridge(outer: List[int], hole: List[int], pts: List[P2], blockers: List[Lis
     return outer[:oi + 1] + hole[hi:] + hole[:hi + 1] + outer[oi:]
 
 
-def _clip_ears(ring: List[int], pts: List[P2]) -> List[Tuple[int, int, int]]:
-    """Triangles (index triples) of a counter-clockwise ring that may repeat bridge vertices."""
+def _clip_ears(ring: List[int], pts: List[P2]) -> Tuple[List[Tuple[int, int, int]], int]:
+    """Triangles (index triples) of a counter-clockwise ring, and how often it got stuck.
+
+    After bridging, the ring visits the bridge vertices twice. Such a repeated
+    vertex must be able to block an ear although it coincides with one of the
+    ear's corners, so vertices are told apart by their position in the ring,
+    not by their coordinates: a second visit of a corner blocks the ear if the
+    ring continues from there into the triangle. Any other vertex blocks it if
+    it lies inside the triangle or on the new edge.
+    """
     out: List[Tuple[int, int, int]] = []
     ring = list(ring)
+    stuck = 0
     while len(ring) > 3:
         n = len(ring)
         clipped = False
@@ -100,32 +132,66 @@ def _clip_ears(ring: List[int], pts: List[P2]) -> List[Tuple[int, int, int]]:
             ia, ib, ic = ring[i - 1], ring[i], ring[(i + 1) % n]
             a, b, c = pts[ia], pts[ib], pts[ic]
             turn = _cross(a, b, c)
-            if turn == 0.0 and (a == c or ia == ic or
-                                (min(a[0], c[0]) <= b[0] <= max(a[0], c[0]) and
-                                 min(a[1], c[1]) <= b[1] <= max(a[1], c[1]))):
-                del ring[i]                  # collinear vertex or spike: no triangle needed
+            if turn == 0.0:
+                if any(pts[ring[j]] == b for j in range(n) if j != i):
+                    continue                 # the ring touches itself here: keep the vertex
+                spike = a == c or not (min(a[0], c[0]) <= b[0] <= max(a[0], c[0]) and
+                                       min(a[1], c[1]) <= b[1] <= max(a[1], c[1]))
+                if not spike and a != b and b != c:
+                    # Straight in the projection, but possibly not in 3D (real polygons are
+                    # slightly non-planar): keep the sliver so shared edges stay closed.
+                    out.append((ia, ib, ic))
+                del ring[i]
                 clipped = True
                 break
             if flattest is None or abs(turn) < flattest[0]:
                 flattest = (abs(turn), i)
-            if turn <= 0.0:
+            if turn < 0.0:
                 continue                     # reflex corner
-            if any(_inside(pts[j], a, b, c) for j in ring
-                   if j not in (ia, ib, ic) and pts[j] not in (a, b, c)):
+            blocked = False
+            for j in range(n):
+                if j == i or j == (i - 1) % n or j == (i + 1) % n:
+                    continue
+                p = pts[ring[j]]
+                if p == a or p == b or p == c:
+                    # the ring passes through a corner of the ear a second time
+                    q1, q2 = pts[ring[j - 1]], pts[ring[(j + 1) % n]]
+                    if p == a:
+                        blocked = _in_cone(a, b, c, q1) or _in_cone(a, b, c, q2)
+                    elif p == b:
+                        blocked = _in_cone(b, c, a, q1) or _in_cone(b, c, a, q2)
+                    else:
+                        blocked = _in_cone(c, a, b, q1) or _in_cone(c, a, b, q2)
+                else:
+                    d1, d2, d3 = _cross(a, b, p), _cross(b, c, p), _cross(c, a, p)
+                    if d1 > 0.0 and d2 > 0.0 and d3 >= 0.0:
+                        blocked = True       # inside, or on the new edge c-a
+                    elif d3 > 0.0 and ((d1 == 0.0 and d2 > 0.0) or (d2 == 0.0 and d1 > 0.0)):
+                        # the ring touches the edge a-b or b-c: it blocks the ear if it
+                        # continues from there to the inner side of that edge
+                        e1, e2 = (a, b) if d1 == 0.0 else (b, c)
+                        q1, q2 = pts[ring[j - 1]], pts[ring[(j + 1) % n]]
+                        blocked = _cross(e1, e2, q1) > 0.0 or _cross(e1, e2, q2) > 0.0
+                if blocked:
+                    break
+            if blocked:
                 continue
             out.append((ia, ib, ic))
             del ring[i]
             clipped = True
             break
-        if not clipped:                      # numerically stuck (self-touching or invalid input)
+        if not clipped and flattest is None:
+            break                            # only a bridge walked back and forth is left: no area
+        if not clipped:                      # self-touching or invalid input: result is approximate
+            stuck += 1
             i = flattest[1]
             ia, ib, ic = ring[i - 1], ring[i], ring[(i + 1) % len(ring)]
             if _cross(pts[ia], pts[ib], pts[ic]) > 0.0:
                 out.append((ia, ib, ic))
             del ring[i]
-    if len(ring) == 3 and _cross(pts[ring[0]], pts[ring[1]], pts[ring[2]]) > 0.0:
+    if len(ring) == 3 and _cross(pts[ring[0]], pts[ring[1]], pts[ring[2]]) >= 0.0:
         out.append((ring[0], ring[1], ring[2]))
-    return out
+    return out, stuck
 
 
 def triangulate(exterior: Sequence[Point], interiors: Sequence[Sequence[Point]] = ()) -> List[Triangle]:
@@ -135,10 +201,17 @@ def triangulate(exterior: Sequence[Point], interiors: Sequence[Sequence[Point]] 
     orientation. Rings are assumed to be planar and simple; for other input
     the result still covers the polygon approximately and never raises.
     """
+    return triangulate_checked(exterior, interiors)[0]
+
+
+def triangulate_checked(exterior: Sequence[Point],
+                        interiors: Sequence[Sequence[Point]] = ()) -> Tuple[List[Triangle], bool]:
+    """Like ``triangulate``; the flag is ``False`` if the result is only approximate
+    (the polygon is not simple, for example rings that cross or touch)."""
     nx, ny, nz = newell_normal(exterior)
     ax, ay, az = abs(nx), abs(ny), abs(nz)
     if ax == 0.0 and ay == 0.0 and az == 0.0:
-        return []
+        return [], True
     if az >= ax and az >= ay:                # drop the axis the polygon is most perpendicular to
         u, v, flip = 0, 1, nz < 0.0
     elif ax >= ay:
@@ -163,7 +236,7 @@ def triangulate(exterior: Sequence[Point], interiors: Sequence[Sequence[Point]] 
         if len(idx) >= 3:
             rings.append(idx)
         elif not rings:
-            return []                        # degenerate exterior
+            return [], True                  # degenerate exterior
     outer, holes = rings[0], rings[1:]
     if _area2([pts[i] for i in outer]) < 0.0:
         outer.reverse()
@@ -175,7 +248,13 @@ def triangulate(exterior: Sequence[Point], interiors: Sequence[Sequence[Point]] 
     for k, hole in enumerate(holes):
         outer = _bridge(outer, hole, pts, [outer] + holes[k:])
 
-    return [(points3[a], points3[b], points3[c]) for a, b, c in _clip_ears(outer, pts)]
+    expected = sum(abs(_area2([pts[i] for i in ring])) * (1.0 if k == 0 else -1.0)
+                   for k, ring in enumerate(rings))
+    indices, stuck = _clip_ears(outer, pts)
+    covered = sum(_cross(pts[a], pts[b], pts[c]) for a, b, c in indices)
+    exact = stuck == 0 and abs(covered - expected) <= 1e-9 * max(abs(expected), 1e-12)
+    triangles = [(points3[a], points3[b], points3[c]) for a, b, c in indices]
+    return [t for t in triangles if triangle_area(t) > 0.0], exact
 
 
 def triangle_area(t: Triangle) -> float:
