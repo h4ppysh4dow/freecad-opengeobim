@@ -50,13 +50,27 @@ The commands are grouped in sections, each a toolbar and a block of the menu:
 | --- | --- |
 | File | Import CityGML (one or several files) |
 | Details | Load details of buildings picked in an overview |
-| Data | Show version, Check report |
+| Data | Data table, Show version, Check report |
 | Tools | Import report |
 | Help | Open specification, Help |
 
 Planned sections: *Layers* (layer view, level of information) and *Transform*
 (merge tiles, export parts). Saving and loading documents are FreeCAD's own
 commands; the CityGML export will join *File*.
+
+### Data table
+
+*openGeoBIM > Data table...* lists the features of a model with their
+attributes, one column per attribute. It reads the index of the source file,
+so it works the same for overviews and for models imported as CAD objects.
+The filters also select what to work with:
+
+- **Type**, **Text** (in id, name or attributes), **only with check findings**
+- **Area**: `x min, y min, x max, y max` in the coordinates of the file
+
+A double-click shows the feature in the model (in an overview its details are
+loaded first); *Load details of listed objects* loads everything the filter
+left - for example all buildings of an area.
 
 ## Coordinates
 

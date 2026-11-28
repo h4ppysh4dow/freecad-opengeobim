@@ -8,12 +8,13 @@ and removes their facets from the overview meshes so nothing is drawn twice.
 """
 from __future__ import annotations
 
+import os
 from typing import Dict, Iterable, List, Optional
 
 import FreeCAD
 
 from . import fc_overview
-from .citygml.index import Index, open_if_current
+from .citygml.index import Index, build_index, open_if_current
 from .fc_document import INDEX_PROPERTY, INDEX_STAMP_PROPERTY, ModelBuilder
 from .scene import Options, PlanStats, plan_group
 
@@ -24,13 +25,27 @@ class DetailsError(Exception):
     """Details cannot be loaded; the message says why in plain words."""
 
 
+def is_overview_model(root) -> bool:
+    return any(fc_overview.is_overview(o) for o in root.Group)
+
+
 def open_index(root) -> Index:
+    """The index of the model ``root``; it is created first if the model has none yet
+    (models imported completely as CAD objects)."""
+    from .importer import check_settings_from_preferences, index_path
     if INDEX_PROPERTY not in root.PropertiesList:
-        raise DetailsError("This model was imported completely; there is nothing to load.")
+        source = root.SourceFile
+        if not os.path.isfile(source):
+            raise DetailsError("The source file %s is no longer there." % source)
+        path = index_path(source)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        index = build_index(source, path, check_settings_from_preferences())
+        ModelBuilder.for_root(root).set_index_file(path, index.stamp())
+        return index
     index = open_if_current(getattr(root, INDEX_PROPERTY), root.SourceFile)
     # The index is shared by all documents that imported the file. If the file was replaced
     # and imported again elsewhere, the index is current but describes another state than
-    # the overview in this document.
+    # the model in this document.
     if index is not None and index.stamp() != getattr(root, INDEX_STAMP_PROPERTY, None):
         index.close()
         index = None
@@ -39,6 +54,27 @@ def open_index(root) -> Index:
             "The source file %s was moved or changed since the import (or its index was "
             "deleted). Import the file again." % root.SourceFile)
     return index
+
+
+def find_object(root, gml_id: str):
+    """Document object of the feature ``gml_id`` in the model ``root``, or ``None``."""
+    todo = list(root.Group)
+    while todo:
+        obj = todo.pop()
+        if getattr(obj, "GmlId", None) == gml_id and "FeatureType" in obj.PropertiesList:
+            return obj
+        todo.extend(getattr(obj, "Group", ()))
+    return None
+
+
+def show_feature(root, gml_id: str, top: str):
+    """The object of a feature, loading the details of its city object ``top`` if the model
+    is an overview and they are not loaded yet. ``None`` if it cannot be shown."""
+    obj = find_object(root, gml_id)
+    if obj is None and is_overview_model(root):
+        load_details(root, [top])
+        obj = find_object(root, gml_id)
+    return obj
 
 
 def details_group(root, create: bool = True):
@@ -66,6 +102,8 @@ def load_details(root, tops: Iterable[str], options: Optional[Options] = None) -
 
     Returns the created feature groups. Objects that are already loaded are skipped.
     """
+    if not is_overview_model(root):
+        raise DetailsError("This model was imported completely; there is nothing to load.")
     already = set(loaded(root))
     wanted = [t for t in dict.fromkeys(tops) if t and t not in already]
     if not wanted:

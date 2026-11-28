@@ -4,7 +4,8 @@ import FreeCAD
 import FreeCADGui
 
 from .paths import (
-    HELP_URL, ICON, ICON_CHECK, ICON_DETAILS, ICON_HELP, ICON_REPORT, ICON_SPEC, ICON_VERSION)
+    HELP_URL, ICON, ICON_CHECK, ICON_DETAILS, ICON_HELP, ICON_REPORT, ICON_SPEC, ICON_TABLE,
+    ICON_VERSION)
 
 
 class ImportCityGML:
@@ -175,6 +176,26 @@ class OpenSpecification:
         QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
 
 
+class DataTable:
+    """Features and attributes of the imported models as a filterable table."""
+
+    def GetResources(self):
+        return {
+            "Pixmap": ICON_TABLE,
+            "MenuText": "Data table...",
+            "ToolTip": "List the features of an imported CityGML model with their attributes; "
+                       "filter by type, text, area and check findings",
+        }
+
+    def IsActive(self):
+        doc = FreeCAD.ActiveDocument
+        return doc is not None and any("OriginEasting" in o.PropertiesList for o in doc.Objects)
+
+    def Activated(self):
+        from . import table_dialog
+        table_dialog.show(FreeCAD.ActiveDocument)
+
+
 class ImportReport:
     """What the imports of this document read, built and skipped."""
 
@@ -225,7 +246,8 @@ SECTIONS = (
     ("Layers", ()),
     ("Transform", ()),
     ("Details", (("OpenGeoBIM_LoadDetails", LoadDetails),)),
-    ("Data", (("OpenGeoBIM_ShowVersion", ShowVersion),
+    ("Data", (("OpenGeoBIM_DataTable", DataTable),
+              ("OpenGeoBIM_ShowVersion", ShowVersion),
               ("OpenGeoBIM_CheckReport", CheckReport))),
     ("Tools", (("OpenGeoBIM_ImportReport", ImportReport),)),
     ("Help", (("OpenGeoBIM_OpenSpecification", OpenSpecification),

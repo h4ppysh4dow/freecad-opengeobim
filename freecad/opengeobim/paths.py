@@ -8,6 +8,7 @@ ICON_VERSION = os.path.join(ICONS, "opengeobim_version.svg")
 ICON_CHECK = os.path.join(ICONS, "opengeobim_check.svg")
 ICON_SPEC = os.path.join(ICONS, "opengeobim_spec.svg")
 ICON_DETAILS = os.path.join(ICONS, "opengeobim_details.svg")
+ICON_TABLE = os.path.join(ICONS, "opengeobim_table.svg")
 ICON_REPORT = os.path.join(ICONS, "opengeobim_report.svg")
 ICON_HELP = os.path.join(ICONS, "opengeobim_help.svg")
 HELP_URL = "https://github.com/h4ppysh4dow/freecad-opengeobim#readme"

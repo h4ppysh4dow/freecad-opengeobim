@@ -306,9 +306,33 @@ class Index:
 
     def features(self, type_name: Optional[str] = None, top_level_only: bool = False,
                  bbox: Optional[Tuple[float, float, float, float]] = None,
-                 limit: Optional[int] = None) -> Iterator[Dict[str, Any]]:
-        """Features in file order; ``bbox`` = (xmin, ymin, xmax, ymax) keeps what intersects it."""
-        where, args = [], []
+                 limit: Optional[int] = None, text: Optional[str] = None,
+                 with_findings: bool = False) -> Iterator[Dict[str, Any]]:
+        """Features in file order, each with ``findings`` (number of check findings).
+
+        ``bbox`` = (xmin, ymin, xmax, ymax) keeps what intersects it; ``text`` keeps features
+        whose gml:id, name or attribute data contain it (case-insensitive);
+        ``with_findings`` keeps features the checks reported.
+        """
+        where, args = self._where(type_name, top_level_only, bbox, text, with_findings)
+        sql = ("SELECT feature.*, (SELECT count(*) FROM finding WHERE finding.feature = "
+               "feature.gml_id) AS findings FROM feature" + where + " ORDER BY id")
+        if limit is not None:
+            sql += " LIMIT %d" % int(limit)
+        for row in self.db.execute(sql, args):
+            yield _row(row)
+
+    def count_features(self, type_name: Optional[str] = None, top_level_only: bool = False,
+                       bbox: Optional[Tuple[float, float, float, float]] = None,
+                       text: Optional[str] = None, with_findings: bool = False) -> int:
+        """Number of features ``features`` would return without a limit."""
+        where, args = self._where(type_name, top_level_only, bbox, text, with_findings)
+        return self.db.execute("SELECT count(*) FROM feature" + where, args).fetchone()[0]
+
+    @staticmethod
+    def _where(type_name, top_level_only, bbox, text, with_findings) -> Tuple[str, List[Any]]:
+        where: List[str] = []
+        args: List[Any] = []
         if type_name is not None:
             where.append("type = ?")
             args.append(type_name)
@@ -317,11 +341,14 @@ class Index:
         if bbox is not None:
             where.append("xmin <= ? AND xmax >= ? AND ymin <= ? AND ymax >= ?")
             args += [bbox[2], bbox[0], bbox[3], bbox[1]]
-        sql = "SELECT * FROM feature" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id"
-        if limit is not None:
-            sql += " LIMIT %d" % int(limit)
-        for row in self.db.execute(sql, args):
-            yield _row(row)
+        if text:
+            pattern = "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            where.append("(gml_id LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\' "
+                         "OR data LIKE ? ESCAPE '\\')")
+            args += [pattern, pattern, pattern]
+        if with_findings:
+            where.append("EXISTS (SELECT 1 FROM finding WHERE finding.feature = feature.gml_id)")
+        return (" WHERE " + " AND ".join(where) if where else ""), args
 
     def parts(self, top: str) -> List[Dict[str, Any]]:
         """A top-level city object and everything it contains, parents before children."""

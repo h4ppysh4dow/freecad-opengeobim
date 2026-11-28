@@ -397,6 +397,30 @@ class ImportTest(unittest.TestCase):
         with Index(self.root().IndexFile) as index:
             self.assertEqual([v["tags"] for v in index.versions()], [["E"], ["A"]])
 
+    def test_full_import_gets_an_index_on_demand_and_features_are_found(self):
+        from freecad.opengeobim import details
+        self.run_import("v3_versions_interior.gml")
+        root = self.root()
+        self.assertNotIn("IndexFile", root.PropertiesList)
+        with details.open_index(root) as index:
+            self.assertEqual(index.count(), 8)
+            row = index.feature("B_A_r0")
+        self.assertTrue(os.path.exists(root.IndexFile) and root.IndexStamp)
+        room = details.show_feature(root, row["gml_id"], row["top"])
+        self.assertEqual((room.GmlId, room.Label), ("B_A_r0", "BuildingRoom Wohnen"))
+        self.assertIsNone(details.show_feature(root, "unknown", "unknown"))
+        with self.assertRaises(details.DetailsError):
+            details.load_details(root, ["B_A"])              # nothing to load: all is there
+
+    def test_show_feature_loads_details_in_an_overview(self):
+        from freecad.opengeobim import details
+        self.run_import("v3_versions_interior.gml", overview=True)
+        root = self.root()
+        self.assertIsNone(details.find_object(root, "B_A_r1"))
+        room = details.show_feature(root, "B_A_r1", "B_A")
+        self.assertEqual(room.GmlId, "B_A_r1")
+        self.assertEqual(details.loaded(root), ["B_A"])
+
     def test_details_report_a_changed_source_in_plain_words(self):
         import shutil
         from freecad.opengeobim import details

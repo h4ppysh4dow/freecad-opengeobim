@@ -173,3 +173,18 @@ def test_versions_and_transitions_are_stored(tmp_path):
         assert (transition["from"], transition["to"]) == (versions[0]["gml_id"], versions[1]["gml_id"])
         assert transition["transactions"]
         assert all(index.feature(m) is not None for v in versions for m in v["members"])
+
+
+def test_text_and_findings_filters(v3, tmp_path):
+    assert [f["gml_id"] for f in v3.features(text="living")] == ["B_A_r0"]
+    assert [f["gml_id"] for f in v3.features(text="WOHNEN")] == ["B_A_r0"]     # name, any case
+    assert v3.count_features(text="B_A_r") == 3            # two rooms and the unit that refers to them
+    assert v3.count_features(text="100%") == 0 and v3.count_features(text="_") == v3.count_features(text="B_")
+    assert v3.count_features(type_name="BuildingRoom", bbox=(642506.0, 5357001.0, 642507.0, 5357002.0)) == 1
+    assert all(f["findings"] == 0 for f in v3.features())
+    assert v3.count_features(with_findings=True) == 0
+    path = str(FIX / "ogc" / "historicalSuccession_CityGML_3.0_LOD2_Versioning.gml")
+    with build_index(path, str(tmp_path / "lyon.sqlite")) as index:
+        flagged = list(index.features(with_findings=True))
+        assert sum(f["findings"] for f in flagged) == 4 and index.count_features(with_findings=True) == len(flagged)
+        assert len(list(index.features(limit=2))) == 2 and index.count_features() == index.count()

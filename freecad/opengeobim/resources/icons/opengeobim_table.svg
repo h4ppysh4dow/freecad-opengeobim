@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Data table</title>
+  <rect x="7" y="10" width="50" height="44" rx="3" fill="#f4f2e6" stroke="#3a3a3a" stroke-width="2.5"/>
+  <rect x="7" y="10" width="50" height="11" rx="3" fill="#cc4033" stroke="#3a3a3a" stroke-width="2.5"/>
+  <path d="M7 32 H57 M7 43 H57 M24 10 V54 M41 10 V54" stroke="#3a3a3a" stroke-width="2"/>
+</svg>
