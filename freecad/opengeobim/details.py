@@ -14,7 +14,7 @@ import FreeCAD
 
 from . import fc_overview
 from .citygml.index import Index, open_if_current
-from .fc_document import INDEX_PROPERTY, ModelBuilder
+from .fc_document import INDEX_PROPERTY, INDEX_STAMP_PROPERTY, ModelBuilder
 from .scene import Options, PlanStats, plan_group
 
 DETAILS_MARKER = "LoadedDetails"
@@ -28,6 +28,12 @@ def open_index(root) -> Index:
     if INDEX_PROPERTY not in root.PropertiesList:
         raise DetailsError("This model was imported completely; there is nothing to load.")
     index = open_if_current(getattr(root, INDEX_PROPERTY), root.SourceFile)
+    # The index is shared by all documents that imported the file. If the file was replaced
+    # and imported again elsewhere, the index is current but describes another state than
+    # the overview in this document.
+    if index is not None and index.stamp() != getattr(root, INDEX_STAMP_PROPERTY, None):
+        index.close()
+        index = None
     if index is None:
         raise DetailsError(
             "The source file %s was moved or changed since the import (or its index was "
@@ -82,18 +88,29 @@ def load_details(root, tops: Iterable[str], options: Optional[Options] = None) -
     target = details_group(root)
     stats = PlanStats()
     created = []
+    done: List[str] = []
+    complete: List[str] = []                 # every polygon became a CAD face
     for top in wanted:
         group = groups.get(top)
         if group is None:
             continue
+        shapes = builder.shape_stats
+        failed, built = shapes.faces_failed, shapes.faces_exact + shapes.faces_fitted
         for node in plan_group(group, builder.origin, options or Options(), stats):
             builder.add(node, parent=target, findings=findings.get(top))
             created.append(root.Document.getObject(builder.objects[node.feature_id]))
-    done = [t for t in wanted if t in groups]
+        done.append(top)
+        if shapes.faces_failed == failed and shapes.faces_exact + shapes.faces_fitted > built:
+            complete.append(top)
+        else:
+            # Keep the building in the overview: otherwise polygons that could not be
+            # built as CAD faces would disappear from the screen.
+            FreeCAD.Console.PrintWarning(
+                "openGeoBIM: %s could not be built completely; it stays in the overview too.\n" % top)
     setattr(target, DETAILS_MARKER, loaded(root) + done)
     for obj in root.Group:
         if fc_overview.is_overview(obj):
-            fc_overview.remove_features(obj, done)
+            fc_overview.remove_features(obj, complete)
     root.Document.recompute()
     return created
 

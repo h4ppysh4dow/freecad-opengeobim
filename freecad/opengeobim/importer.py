@@ -156,7 +156,13 @@ def import_citygml(filename: str, doc, options: Optional[Options] = None,
     if index is not None:
         index.add_findings(late)
         index.finish(model)
-        builder.set_index_file(index_path(filename))
+        stat = os.stat(filename)
+        builder.set_index_file(index_path(filename), "%d:%d" % (stat.st_size, stat.st_mtime_ns))
+    if overview is not None and (model.versions or model.transitions):
+        warnings.append(
+            "This file has %d versions. An overview shows all of them at once; import the file "
+            "with the parameter SurfaceObjects = each to switch between versions."
+            % len(model.versions))
     for feature_id, messages in _by_feature(late).items():
         if feature_id:
             builder.add_findings(feature_id, messages)

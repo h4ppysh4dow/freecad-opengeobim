@@ -339,6 +339,64 @@ class ImportTest(unittest.TestCase):
                                roof_cad, delta=roof_cad * 2e-3)
         self.assertEqual(details.load_details(root, [top, None]), [])   # already loaded
 
+    def test_old_overview_rejects_the_index_of_a_newer_import(self):
+        # Found in review: the index is cached per file path. After the file is replaced and
+        # imported again, the index is "current" but no longer describes the older overview.
+        import shutil
+        from freecad.opengeobim import details
+        copy = os.path.join(tempfile.mkdtemp(), "tile.gml")
+        shutil.copy(fixture("v1_lod2_xlink_solid.gml"), copy)
+        self.importer.import_citygml(copy, self.doc, self.scene.Options(overview=True))
+        old_root = self.root()
+        shutil.copy(fixture("v2_lod3_opening_room.gml"), copy)
+        os.utime(copy, (1, 1))
+        newer = FreeCAD.newDocument("Newer")
+        try:
+            self.importer.import_citygml(copy, newer, self.scene.Options(overview=True))
+            new_root = [o for o in newer.Objects if "IndexFile" in o.PropertiesList][0]
+            self.assertEqual(old_root.IndexFile, new_root.IndexFile)
+            self.assertNotEqual(old_root.IndexStamp, new_root.IndexStamp)
+            with self.assertRaises(details.DetailsError):
+                details.load_details(old_root, ["B1"])
+            self.assertEqual(len(details.load_details(new_root, ["B3"])), 1)
+        finally:
+            FreeCAD.closeDocument(newer.Name)
+
+    def test_building_that_cannot_be_built_completely_stays_in_the_overview(self):
+        # Found in review: if a polygon cannot become a CAD face, removing the building from
+        # the overview would make that polygon disappear from the screen.
+        from freecad.opengeobim import details, fc_overview, fc_shapes
+        self.run_import("v1_lod2_xlink_solid.gml", overview=True)
+        root = self.root()
+        meshes = [o for o in self.doc.Objects if fc_overview.is_overview(o)]
+        before = {o.Name: o.Mesh.CountFacets for o in meshes}
+        original = fc_shapes.make_face
+        calls = []
+
+        def failing(rings, stats):
+            calls.append(1)
+            if len(calls) == 1:                 # the first polygon cannot be built
+                stats.faces_failed += 1
+                return None
+            return original(rings, stats)
+        fc_shapes.make_face = failing
+        try:
+            created = details.load_details(root, ["B1"])
+        finally:
+            fc_shapes.make_face = original
+        self.assertEqual(len(created), 1)
+        self.assertEqual({o.Name: o.Mesh.CountFacets for o in meshes}, before)
+        self.assertEqual(details.loaded(root), ["B1"])
+        self.assertEqual(details.load_details(root, ["B2"])[0].GmlId, "B2")     # a clean one
+        self.assertLess(sum(o.Mesh.CountFacets for o in meshes), sum(before.values()))
+
+    def test_overview_warns_about_versions_and_indexes_them(self):
+        from freecad.opengeobim.citygml.index import Index
+        report = self.run_import("v3_versions_interior.gml", overview=True)
+        self.assertTrue(any("versions" in w for w in report["warnings"]))
+        with Index(self.root().IndexFile) as index:
+            self.assertEqual([v["tags"] for v in index.versions()], [["E"], ["A"]])
+
     def test_details_report_a_changed_source_in_plain_words(self):
         import shutil
         from freecad.opengeobim import details

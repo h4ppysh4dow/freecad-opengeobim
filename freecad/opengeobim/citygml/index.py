@@ -27,10 +27,10 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tupl
 
 from .checks import Checker, Finding, Settings
 from .geometry import Bounds, surface_area
-from .model import CityModel, Feature, GenericAttribute
+from .model import CityModel, Feature, GenericAttribute, polygon_index
 from .reader import stream
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE source (
@@ -57,6 +57,8 @@ CREATE TABLE finding (
     rule TEXT NOT NULL, feature TEXT NOT NULL, object TEXT NOT NULL,
     message TEXT NOT NULL, value REAL);
 CREATE INDEX finding_feature ON finding (feature);
+CREATE TABLE version (id INTEGER PRIMARY KEY, gml_id TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TABLE version_transition (id INTEGER PRIMARY KEY, gml_id TEXT NOT NULL, data TEXT NOT NULL);
 """
 
 _MEMBER_START = re.compile(rb"<(?:[A-Za-z_][\w.\-]*:)?cityObjectMember(?=[\s>/])")
@@ -110,11 +112,18 @@ def _data(obj) -> str:
     return json.dumps(out, ensure_ascii=False, separators=(",", ":"))
 
 
-def _bounds(features: Iterable[Feature]) -> Tuple[Optional[float], ...]:
+def _bounds(features: Iterable[Feature], polygons: Dict[str, Any]) -> Tuple[Optional[float], ...]:
+    """Bounding box of the features' geometry, including polygons they only refer to
+    (a solid made of xlinks to the surfaces of another part)."""
     b = Bounds()
     for f in features:
         for _, poly in f.iter_polygons():
             b.add_ring(poly.exterior)
+        for g in f.geometries:
+            for ref in g.refs:
+                poly = polygons.get(ref)
+                if poly is not None:
+                    b.add_ring(poly.exterior)
     box = b.as_tuple()
     return (None,) * 6 if box is None else box[0] + box[1]
 
@@ -175,12 +184,12 @@ class IndexWriter:
         # only be found again by streaming, not by reading its byte range on its own
         self._tops.append(None if group[0].id_generated else top)
         features, surfaces = [], []
+        polygons = polygon_index(group)
         for i, f in enumerate(group):
-            box = _bounds(group if i == 0 else (f,))      # the root covers its parts
-            polygons = sum(1 for _ in f.iter_polygons())
+            box = _bounds(group if i == 0 else (f,), polygons)    # the root covers its parts
             features.append((f.id, f.type, f.module, f.parent, top,
                              f.names[0] if f.names else None, f.lod) + box +
-                            (len(f.surfaces), polygons, _data(f)))
+                            (len(f.surfaces), sum(1 for _ in f.iter_polygons()), _data(f)))
             for s in f.surfaces:
                 surfaces.append((f.id, s.id, s.type, s.lod, surface_area(s.polygons),
                                  s.parent_surface, _data(s)))
@@ -207,6 +216,16 @@ class IndexWriter:
             self.db.executemany("INSERT OR IGNORE INTO member (top, start, stop) VALUES (?,?,?)",
                                 [(top, a, b) for top, (a, b) in zip(self._tops, spans)
                                  if top is not None])
+        self.db.executemany("INSERT INTO version (gml_id, data) VALUES (?,?)", [
+            (v.id, json.dumps({"tags": v.tags, "members": v.members, "names": v.names,
+                               "description": v.description, "attributes": _plain(v.attributes)},
+                              ensure_ascii=False)) for v in model.versions])
+        self.db.executemany("INSERT INTO version_transition (gml_id, data) VALUES (?,?)", [
+            (t.id, json.dumps({"from": t.from_version, "to": t.to_version, "type": t.type,
+                               "reason": t.reason, "clone_predecessor": t.clone_predecessor,
+                               "transactions": [{"type": x.type, "old": x.old_feature,
+                                                 "new": x.new_feature} for x in t.transactions]},
+                              ensure_ascii=False)) for t in model.transitions])
         stat = os.stat(self.source_path)
         env = model.envelope
         box = (None,) * 6 if env is None else tuple(env[0]) + tuple(env[1])
@@ -322,6 +341,19 @@ class Index:
 
     def finding_counts(self) -> Dict[str, int]:
         return dict(self.db.execute("SELECT rule, count(*) FROM finding GROUP BY rule"))
+
+    def versions(self) -> List[Dict[str, Any]]:
+        """CityGML 3.0 versions: gml_id, tags, members (feature ids), names, description."""
+        return [dict(json.loads(r["data"]), gml_id=r["gml_id"]) for r in self.db.execute(
+            "SELECT gml_id, data FROM version ORDER BY id")]
+
+    def version_transitions(self) -> List[Dict[str, Any]]:
+        return [dict(json.loads(r["data"]), gml_id=r["gml_id"]) for r in self.db.execute(
+            "SELECT gml_id, data FROM version_transition ORDER BY id")]
+
+    def stamp(self) -> str:
+        """Identifies the state of the source file this index describes."""
+        return "%d:%d" % (self.source["size"], self.source["mtime_ns"])
 
     def top_of(self, gml_id: str) -> Optional[str]:
         row = self.db.execute("SELECT top FROM feature WHERE gml_id = ?", (gml_id,)).fetchone()

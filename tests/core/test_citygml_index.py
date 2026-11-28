@@ -120,3 +120,56 @@ def test_fallback_to_streaming_without_positions(tmp_path):
         assert sorted(index.read_members(["B2", "B1", "unknown"])) == ["B1", "B2"]
         index.db.execute("INSERT INTO member VALUES ('B1', 0, 10)")     # a wrong range
         assert list(index.read_members(["B1"])) == ["B1"]
+
+
+def test_generated_ids_never_equal_ids_from_the_file(tmp_path):
+    # Found in review: with "<top>_auto<n>" an unnamed part of B collided with a real "B_auto1".
+    xml = """<?xml version="1.0"?>
+<CityModel xmlns="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml"
+           xmlns:bldg="http://www.opengis.net/citygml/building/2.0">
+ <cityObjectMember><bldg:Building gml:id="B">
+   <bldg:consistsOfBuildingPart><bldg:BuildingPart/></bldg:consistsOfBuildingPart>
+ </bldg:Building></cityObjectMember>
+ <cityObjectMember><bldg:Building gml:id="B_auto1"/></cityObjectMember>
+ <cityObjectMember><bldg:Building/></cityObjectMember>
+</CityModel>"""
+    path = tmp_path / "ids.gml"
+    path.write_text(xml, encoding="utf-8")
+    with build_index(str(path), str(tmp_path / "i.sqlite")) as index:
+        ids = [f["gml_id"] for f in index.features()]
+        assert len(set(ids)) == 4 and "B_auto1" in ids
+        assert index.top_of("B_auto1") == "B_auto1"
+        part = [f for f in index.features(type_name="BuildingPart")][0]
+        assert part["top"] == "B" and "#" in part["gml_id"]
+        anonymous = [i for i in ids if i.startswith("#")]
+        assert len(anonymous) == 1
+        # an object without gml:id has no stable address: it is found by streaming
+        assert sorted(index.read_members(ids)) == sorted(["B", "B_auto1"] + anonymous)
+        assert index.db.execute("SELECT count(*) FROM member").fetchone()[0] == 2
+
+
+def test_bounding_box_includes_geometry_referenced_by_xlink(tmp_path):
+    # Found in review: a solid made only of xlinks left its feature without a bounding box.
+    path = str(FIX / "v1_lod2_xlink_solid.gml")
+    model = read(path)
+    b1 = model.feature_index()["B1"]
+    assert any(g.refs and not g.polygons for g in b1.geometries)
+    from freecad.opengeobim.citygml.index import _bounds
+    from freecad.opengeobim.citygml.model import Feature, polygon_index
+    only_solid = Feature(id="X", type="BuildingPart", module="bldg", geometries=list(b1.geometries))
+    assert _bounds([only_solid], {}) == (None,) * 6
+    box = _bounds([only_solid], polygon_index([b1]))
+    assert box == (642500.0, 5357000.0, 480.0, 642510.0, 5357008.0, 486.0)
+
+
+def test_versions_and_transitions_are_stored(tmp_path):
+    path = str(FIX / "ogc" / "historicalSuccession_CityGML_3.0_LOD2_Versioning.gml")
+    with build_index(path, str(tmp_path / "i.sqlite")) as index:
+        versions = index.versions()
+        assert [v["tags"] for v in versions] == [["v1.0"], ["v2.0"]]
+        assert versions[0]["members"] == ["BU_69381AL47_2000-01-01", "BU_69381AL49_2000-01-01"]
+        (transition,) = index.version_transitions()
+        assert transition["type"] == "historicalSuccession"
+        assert (transition["from"], transition["to"]) == (versions[0]["gml_id"], versions[1]["gml_id"])
+        assert transition["transactions"]
+        assert all(index.feature(m) is not None for v in versions for m in v["members"])

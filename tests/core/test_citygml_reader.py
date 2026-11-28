@@ -283,4 +283,4 @@ def test_feature_without_gml_id_gets_generated_id():
            b'<cityObjectMember><bldg:Building><bldg:function>1</bldg:function></bldg:Building>'
            b'</cityObjectMember></CityModel>')
     (f,) = read(io.BytesIO(gml)).features
-    assert f.id_generated and f.id.startswith("_auto") and f.attributes == {"function": "1"}
+    assert f.id_generated and f.id.startswith("#auto") and f.attributes == {"function": "1"}

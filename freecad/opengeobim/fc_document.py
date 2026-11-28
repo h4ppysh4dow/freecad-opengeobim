@@ -32,6 +32,7 @@ GROUP_CHECKS = "Checks"
 FINDINGS_PROPERTY = "CheckFindings"
 CHECK_REPORT_PROPERTY = "CheckReport"
 INDEX_PROPERTY = "IndexFile"
+INDEX_STAMP_PROPERTY = "IndexStamp"
 ROOT_MARKER = "OriginEasting"           # property that identifies a root group
 
 
@@ -193,9 +194,11 @@ class ModelBuilder:
                 found.append(obj)
         return found, missing
 
-    def set_index_file(self, path: str) -> None:
+    def set_index_file(self, path: str, stamp: str) -> None:
         add_property(self.root, "string", INDEX_PROPERTY, GROUP_GEOREF,
                      "index of the source file (semantics and positions of the city objects)", path)
+        add_property(self.root, "string", INDEX_STAMP_PROPERTY, GROUP_GEOREF,
+                     "size and modification time of the source file when it was imported", stamp)
 
     def set_check_report(self, report: dict) -> None:
         add_property(self.root, "string", CHECK_REPORT_PROPERTY, GROUP_CHECKS,

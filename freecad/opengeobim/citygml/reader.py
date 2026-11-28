@@ -48,6 +48,7 @@ GML_NS = ("http://www.opengis.net/gml", "http://www.opengis.net/gml/3.2")
 GML_ID = tuple("{%s}id" % ns for ns in GML_NS)
 CITYGML = "http://www.opengis.net/citygml/"
 VERSIONS = ("1.0", "2.0", "3.0")
+GENERATED_ID_MARK = "#auto"
 
 # Namensraum-Pfad nach ".../citygml/" → übliches Präfix
 MODULE_PREFIX = {
@@ -285,17 +286,19 @@ class _Parser:
 
     def set_id(self, obj, gid: Optional[str]) -> None:
         # Generated ids of contained objects are numbered within their city object
-        # ("<top id>_auto<n>"), so they do not depend on what else is in the file and a
+        # ("<top id>#auto<n>"), so they do not depend on what else is in the file and a
         # city object read on its own gets the same ids as when the whole file is read.
+        # "#" cannot occur in a gml:id (an XML NCName), so a generated id never equals
+        # an id from the file.
         if gid:
             obj.id = gid
         elif self.top is not None:
             self.local += 1
-            obj.id = "%s_auto%d" % (self.top, self.local)
+            obj.id = "%s%s%d" % (self.top, GENERATED_ID_MARK, self.local)
             obj.id_generated = True
         else:
             self.auto += 1
-            obj.id = "_auto%d" % self.auto
+            obj.id = "%s%d" % (GENERATED_ID_MARK, self.auto)
             obj.id_generated = True
 
     # ---- Kopf
