@@ -38,12 +38,16 @@ class Options:
     ``merge_surfaces``: one object per surface type and LoD of a feature instead
     of one object per thematic surface. Much fewer objects for whole tiles, but
     per-surface attributes are dropped (the surface ids are kept).
+    ``overview``: draw the file as a few triangle meshes (one per surface type)
+    instead of CAD objects per feature. Needs a fraction of the memory; the
+    semantics of a feature are loaded when it is picked.
     ``solids``: also build closed solids for ``lodXSolid`` geometries whose
     faces are already shown as thematic surfaces (created hidden).
     """
 
     merge_surfaces: bool = False
     solids: bool = False
+    overview: bool = False
 
 
 @dataclass

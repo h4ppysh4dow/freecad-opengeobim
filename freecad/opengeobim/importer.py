@@ -18,6 +18,7 @@ from .citygml import CityModel, stream
 from .citygml.checks import RULES, Checker, Finding, Settings, count_by_rule
 from .citygml.geometry import ProjectOrigin, snap_origin
 from .fc_document import ModelBuilder, existing_origin
+from .fc_overview import OverviewBuilder
 from .scene import Options, PlanStats, first_point, plan_group
 
 PARAMETERS = "User parameter:BaseApp/Preferences/Mod/openGeoBIM"
@@ -85,6 +86,9 @@ def import_citygml(filename: str, doc, options: Optional[Options] = None,
     model = CityModel()
     stats = PlanStats()
     builder = None
+    overview = OverviewBuilder() if options.overview else None
+    # the overview only needs polygons per surface type, not one node per surface
+    plan_options = dataclasses.replace(options, merge_surfaces=True) if options.overview else options
     checker = Checker(check_settings or check_settings_from_preferences())
     findings: List[Finding] = []
     warnings = []
@@ -102,8 +106,11 @@ def import_citygml(filename: str, doc, options: Optional[Options] = None,
         found = checker.add_group(group)
         findings.extend(found)
         by_feature = _by_feature(found)
-        for node in plan_group(group, builder.origin, options, stats):
-            builder.add(node, findings=by_feature)
+        for node in plan_group(group, builder.origin, plan_options, stats):
+            if overview is not None:
+                overview.add(node)
+            else:
+                builder.add(node, findings=by_feature)
         count += 1
         if count % PROGRESS_EVERY == 0:
             FreeCAD.Console.PrintMessage("openGeoBIM: %d city objects ...\n" % count)
@@ -111,7 +118,10 @@ def import_citygml(filename: str, doc, options: Optional[Options] = None,
         builder = ModelBuilder(doc, os.path.basename(filename), filename,
                                _choose_origin(doc, model, ()))
     builder.set_header(model)
-    builder.add_versions(model)
+    if overview is not None:
+        overview.build(doc, builder.root)
+    else:
+        builder.add_versions(model)
     late = checker.finish(model)
     findings.extend(late)
     for feature_id, messages in _by_feature(late).items():
@@ -136,6 +146,8 @@ def import_citygml(filename: str, doc, options: Optional[Options] = None,
         "city_objects": count,
         "plan": dataclasses.asdict(stats),
         "shapes": dataclasses.asdict(builder.shape_stats),
+        "overview": None if overview is None else {
+            "triangles": overview.triangles, "failed_polygons": overview.failed_polygons},
         "versions": len(model.versions),
         "version_transitions": len(model.transitions),
         "checks": counts,

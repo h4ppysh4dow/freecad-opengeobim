@@ -236,6 +236,50 @@ class ImportTest(unittest.TestCase):
         self.run_import("v1_lod2_xlink_solid.gml")
         self.assertTrue(links.specification_url(by_gml_id(self.doc, "B1")).endswith("28802"))
 
+    def test_overview_meshes_map_facets_to_city_objects(self):
+        from freecad.opengeobim import fc_overview
+        report = self.run_import("ogc/historicalSuccession_CityGML_3.0_LOD2_Versioning.gml",
+                                 overview=True)
+        meshes = [o for o in self.doc.Objects if fc_overview.is_overview(o)]
+        self.assertEqual(sorted(o.SurfaceType for o in meshes),
+                         ["GroundSurface", "RoofSurface", "WallSurface"])
+        self.assertEqual(len(self.doc.Objects), 1 + 3)              # root group + three meshes
+        self.assertEqual(report["overview"]["failed_polygons"], 0)
+        self.assertEqual(sum(o.Mesh.CountFacets for o in meshes), report["overview"]["triangles"])
+        buildings = {"BU_69381AL47_2000-01-01", "BU_69381AL49_2000-01-01",
+                     "BU_69381AL49_2015-01-01", "BU_69381AL50_2015-01-01"}
+        for mesh in meshes:
+            self.assertTrue(mesh.FacetIndexValid)
+            self.assertEqual(set(mesh.FeatureIds), buildings)
+            owners = [fc_overview.feature_at(mesh, i) for i in range(mesh.Mesh.CountFacets)]
+            self.assertNotIn(None, owners)
+            for gml_id in buildings:
+                first, end = fc_overview.facet_range(mesh, gml_id)
+                self.assertEqual(set(owners[first:end]), {gml_id})
+                self.assertEqual(owners.count(gml_id), end - first)
+            self.assertIsNone(fc_overview.feature_at(mesh, mesh.Mesh.CountFacets))
+        # the area of the roof mesh equals the roof area of the CAD import
+        roof = [o for o in meshes if o.SurfaceType == "RoofSurface"][0]
+        other = FreeCAD.newDocument("Cad")
+        try:
+            self.importer.import_citygml(
+                fixture("ogc/historicalSuccession_CityGML_3.0_LOD2_Versioning.gml"), other,
+                self.scene.Options())
+            cad = sum(o.ComputedArea for o in other.Objects
+                      if getattr(o, "SurfaceType", "").endswith("RoofSurface"))
+        finally:
+            FreeCAD.closeDocument(other.Name)
+        self.assertAlmostEqual(roof.Mesh.Area / MM2_PER_M2, cad, delta=cad * 2e-3)
+
+    def test_overview_keeps_holes_and_skips_hidden_duplicates(self):
+        from freecad.opengeobim import fc_overview
+        self.run_import("v1_lod2_xlink_solid.gml", overview=True, solids=True)
+        walls = [o for o in self.doc.Objects
+                 if fc_overview.is_overview(o) and o.SurfaceType == "WallSurface"][0]
+        # four walls of 10x6, 8x6, 10x6, 8x6 m, one with a 2x1.5 m window hole
+        self.assertAlmostEqual(walls.Mesh.Area / MM2_PER_M2, 2 * 60 + 2 * 48 - 3, places=6)
+        self.assertFalse([o for o in self.doc.Objects if "GeometryProperty" in o.PropertiesList])
+
     def test_surface_objects_preference(self):
         params = FreeCAD.ParamGet(self.importer.PARAMETERS)
         small = fixture("v1_lod2_xlink_solid.gml")

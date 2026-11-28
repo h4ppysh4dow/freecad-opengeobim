@@ -39,3 +39,14 @@ def style(obj, node: ShapeNode) -> None:
     # Black outlines turn a whole city tile black when zoomed out.
     view.LineColor = tuple(c * EDGE_SHADE for c in color)
     view.LineWidth = 1.0
+
+
+def style_overview(obj, semantic_type: str) -> None:
+    """Colour of an overview mesh; meshes are drawn without edges."""
+    if not FreeCAD.GuiUp or obj.ViewObject is None:
+        return
+    color, transparency = STYLE.get(semantic_type, DEFAULT_SURFACE)
+    view = obj.ViewObject
+    view.ShapeColor = color
+    view.Transparency = transparency
+    view.DisplayMode = "Shaded"
