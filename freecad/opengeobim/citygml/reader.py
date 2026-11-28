@@ -275,6 +275,8 @@ class _Parser:
         self.model = model
         self.dim = 3
         self.auto = 0
+        self.top: Optional[str] = None      # id of the city object being read (None: outside)
+        self.local = 0
 
     # ---- Bookkeeping
     def skip(self, what: str) -> None:
@@ -282,8 +284,15 @@ class _Parser:
         s[what] = s.get(what, 0) + 1
 
     def set_id(self, obj, gid: Optional[str]) -> None:
+        # Generated ids of contained objects are numbered within their city object
+        # ("<top id>_auto<n>"), so they do not depend on what else is in the file and a
+        # city object read on its own gets the same ids as when the whole file is read.
         if gid:
             obj.id = gid
+        elif self.top is not None:
+            self.local += 1
+            obj.id = "%s_auto%d" % (self.top, self.local)
+            obj.id_generated = True
         else:
             self.auto += 1
             obj.id = "_auto%d" % self.auto
@@ -352,7 +361,11 @@ class _Parser:
     # ---- Stadtobjekt mit allem, was darin steckt
     def member(self, el) -> List[Feature]:
         m = _Member()
-        self.feature(el, None, m)
+        self.top, self.local = None, 0
+        try:
+            self.feature(el, None, m)
+        finally:
+            self.top = None
         self.resolve(m)
         for f in m.out:
             lods = [g.lod for g in f.geometries if g.lod is not None]
@@ -400,6 +413,8 @@ class _Parser:
         mod, typ = NAMES[el.tag]
         f = Feature(type=typ, module=mod, parent=parent)
         self.set_id(f, _gml_id(el))
+        if self.top is None:
+            self.top = f.id                  # everything below belongs to this city object
         m.out.append(f)
         for prop in el:
             pmod, pl = NAMES[prop.tag]
