@@ -49,14 +49,32 @@ The commands are grouped in sections, each a toolbar and a block of the menu:
 | Section | Commands |
 | --- | --- |
 | File | Import CityGML (one or several files) |
-| Details | Load details of buildings picked in an overview |
+| Select | Select (drag an area, click buildings), Invert selection, Clear selection, Collections |
+| Details | Load details of the selected buildings of an overview |
 | Data | Data table, Show version, Check report |
 | Tools | Import report |
 | Help | Open specification, Help |
 
 Planned sections: *Layers* (layer view, level of information) and *Transform*
-(merge tiles, export parts). Saving and loading documents are FreeCAD's own
+(extract and merge the selection, export parts). Saving and loading documents are FreeCAD's own
 commands; the CityGML export will join *File*.
+
+### Selection
+
+The selection is the central tool: details, and later extracts and exports,
+work on the selected buildings. It spans all models of a document, is shown in
+yellow in an overview and is saved with the document.
+
+- *Select* starts a mode in the top view: **drag** an area to add everything
+  that touches it, **Shift+drag** to remove, **click** a building to select or
+  unselect it, **Esc** to end. Starting the command with Ctrl held selects
+  only buildings that lie completely inside the area.
+- *Invert selection* and *Clear selection* do what they say.
+- The data table can make its filter result the selection (*Select listed*,
+  *Add listed*, *Remove listed*).
+- *Collections* saves the selection under a name and recalls it later.
+- *Load details* loads the selected buildings; with nothing selected it starts
+  a mode in which each click loads one building.
 
 ### Data table
 
@@ -69,8 +87,8 @@ The filters also select what to work with:
 - **Area**: `x min, y min, x max, y max` in the coordinates of the file
 
 A double-click shows the feature in the model (in an overview its details are
-loaded first); *Load details of listed objects* loads everything the filter
-left - for example all buildings of an area.
+loaded first). The buttons turn the filter result into the selection or load
+its details directly.
 
 ## Coordinates
 

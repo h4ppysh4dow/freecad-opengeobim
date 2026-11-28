@@ -16,6 +16,7 @@ from array import array
 from bisect import bisect_right
 from typing import Dict, Iterable, List, Optional, Tuple
 
+import FreeCAD
 import Mesh
 
 from . import fc_view
@@ -207,3 +208,43 @@ def remove_features(obj, feature_ids) -> int:
     obj.FacetIndexValid = valid
     obj.Label = "%s (%d objects)" % (obj.SurfaceType, len(new_ids))
     return removed
+
+
+def highlight_features(obj, feature_ids, color) -> int:
+    """Draw the facets of the given city objects in ``color``; returns the facet count.
+
+    The mesh view colours "segments" (lists of facets) stored in the mesh. A mesh cannot
+    drop a segment again, so the mesh is rebuilt without segments first; the facets keep
+    their order. Without GUI only the segment is stored.
+    """
+    if not is_overview(obj) or not obj.FacetIndexValid:
+        return 0
+    chosen = set(feature_ids)
+    ids, starts = obj.FeatureIds, obj.FacetStarts
+    total = obj.Mesh.CountFacets
+    facets: List[int] = []
+    for i, gml_id in enumerate(ids):
+        if gml_id in chosen:
+            facets.extend(range(starts[i], starts[i + 1] if i + 1 < len(starts) else total))
+    mesh = obj.Mesh
+    if not facets and mesh.countSegments() == 0:
+        return 0                          # nothing highlighted before or now
+    if mesh.countSegments():
+        mesh = mesh.meshFromSegment(list(range(total)))
+        if mesh.CountFacets != total:
+            return 0                      # never trade the facet order for a highlight
+    else:
+        mesh = mesh.copy()
+    if facets:
+        # Two segments that cover the whole mesh: the view only gives defined colours to
+        # facets that belong to a segment (others showed random colours in FreeCAD 1.1).
+        picked = set(facets)
+        mesh.addSegment(facets)
+        mesh.addSegment([i for i in range(total) if i not in picked])
+    obj.Mesh = mesh
+    view = obj.ViewObject if FreeCAD.GuiUp else None
+    if view is not None:
+        fc_view.style_overview(obj, obj.SurfaceType)          # base colour
+        if facets:
+            view.highlightSegments([tuple(color), tuple(view.ShapeColor[:3])])
+    return len(facets)

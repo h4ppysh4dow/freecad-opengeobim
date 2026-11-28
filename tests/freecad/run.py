@@ -421,6 +421,70 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(room.GmlId, "B_A_r1")
         self.assertEqual(details.loaded(root), ["B_A"])
 
+    def test_selection_modes_area_invert_and_collections(self):
+        from freecad.opengeobim import fc_selection as sel
+        self.assertEqual(sel.combine(["a", "b"], ["b", "c"], sel.ADD), ["a", "b", "c"])
+        self.assertEqual(sel.combine(["a", "b"], ["b", "c"], sel.REMOVE), ["a"])
+        self.assertEqual(sel.combine(["a", "b"], ["b", "c"], sel.TOGGLE), ["a", "c"])
+        self.assertEqual(sel.combine(["a", "b"], ["c", "c", None], sel.REPLACE), ["c"])
+        self.run_import("v1_lod2_xlink_solid.gml", overview=True)      # B1 x 500..510, B2 further east
+        self.run_import("v3_versions_interior.gml", overview=True)     # B_E, B_A x 500..510
+        v1, v3 = sel.models(self.doc)
+        self.assertEqual(sel.universe(v1), ["B1", "B2"])
+        west = (642499.0, 5356999.0, 642511.0, 5357009.0)
+        self.assertEqual(sel.select_area(self.doc, west), 3)
+        self.assertEqual((sel.selected(v1), sel.selected(v3)), (["B1"], ["B_E", "B_A"]))
+        self.assertEqual(sel.count(self.doc), 3)
+        # touching counts; "inside only" does not accept a building that sticks out
+        edge = (642505.0, 5356999.0, 642600.0, 5357009.0)
+        sel.clear(self.doc)
+        self.assertEqual(sel.select_area(self.doc, edge), 4)
+        sel.clear(self.doc)
+        self.assertEqual(sel.select_area(self.doc, edge, inside_only=True), 1)
+        self.assertEqual(sel.selected(v1), ["B2"])
+        sel.invert_all(self.doc)
+        self.assertEqual((sel.selected(v1), sel.selected(v3)), (["B1"], ["B_E", "B_A"]))
+        self.assertEqual(sel.save_collection(self.doc, " west "), 3)
+        sel.select_area(self.doc, west, sel.REMOVE)
+        self.assertEqual(sel.count(self.doc), 0)
+        self.assertEqual(sel.collections(self.doc), {"west": 3})
+        self.assertEqual(sel.recall_collection(self.doc, "west"), 3)
+        self.assertEqual(sel.selected(v3), ["B_E", "B_A"])
+        sel.delete_collection(self.doc, "west")
+        self.assertEqual(sel.collections(self.doc), {})
+        with self.assertRaises(ValueError):
+            sel.save_collection(self.doc, "  ")
+        bbox = sel.world_bbox(v1, (510000.0, 8000.0, 0.0), (500000.0, 0.0, 0.0))
+        self.assertEqual(bbox, (642500.0, 5357000.0, 642510.0, 5357008.0))
+
+    def test_highlight_keeps_facets_and_follows_loaded_details(self):
+        from freecad.opengeobim import details, fc_overview, fc_selection as sel
+        self.run_import("ogc/historicalSuccession_CityGML_3.0_LOD2_Versioning.gml", overview=True)
+        root = self.root()
+        meshes = [o for o in self.doc.Objects if fc_overview.is_overview(o)]
+        before = {o.Name: [tuple(f.Points) for f in o.Mesh.Facets] for o in meshes}
+        a, b = "BU_69381AL47_2000-01-01", "BU_69381AL50_2015-01-01"
+        sel.select(root, [a, b])
+        for o in meshes:
+            self.assertEqual(o.Mesh.countSegments(), 2)         # selected, and everything else
+            ranges = [fc_overview.facet_range(o, i) for i in (a, b)]
+            expected = [i for first, end in ranges for i in range(first, end)]
+            self.assertEqual(sorted(o.Mesh.getSegment(0)), sorted(expected))
+            self.assertEqual(sorted(list(o.Mesh.getSegment(0)) + list(o.Mesh.getSegment(1))),
+                             list(range(o.Mesh.CountFacets)))
+        sel.select(root, [a], sel.REMOVE)                       # changing never piles up segments
+        sel.select(root, [a], sel.ADD)
+        self.assertTrue(all(o.Mesh.countSegments() == 2 for o in meshes))
+        self.assertEqual({o.Name: [tuple(f.Points) for f in o.Mesh.Facets] for o in meshes}, before)
+        details.load_details(root, [b])                         # its facets leave the overview
+        for o in meshes:
+            first, end = fc_overview.facet_range(o, a)
+            self.assertEqual(sorted(o.Mesh.getSegment(0)), list(range(first, end)))
+            self.assertTrue(o.FacetIndexValid)
+        sel.clear(self.doc)
+        self.assertTrue(all(o.Mesh.countSegments() == 0 for o in meshes))
+        self.assertEqual(sel.selected(root), [])
+
     def test_details_report_a_changed_source_in_plain_words(self):
         import shutil
         from freecad.opengeobim import details

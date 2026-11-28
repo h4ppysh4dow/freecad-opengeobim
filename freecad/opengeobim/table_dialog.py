@@ -95,6 +95,9 @@ class DataTableDialog(QtWidgets.QDialog):
         self.findings_box = QtWidgets.QCheckBox("only with check findings")
         self.top_box = QtWidgets.QCheckBox("only top-level objects")
         apply_button = QtWidgets.QPushButton("Apply")
+        self.select_button = QtWidgets.QPushButton("Select listed")
+        self.add_button = QtWidgets.QPushButton("Add listed to selection")
+        self.remove_button = QtWidgets.QPushButton("Remove listed from selection")
         self.load_button = QtWidgets.QPushButton("Load details of listed objects")
         self.status = QtWidgets.QLabel()
         self.status.setWordWrap(True)
@@ -118,6 +121,9 @@ class DataTableDialog(QtWidgets.QDialog):
         form.setColumnStretch(3, 1)
         buttons = QtWidgets.QHBoxLayout()
         buttons.addWidget(apply_button)
+        buttons.addWidget(self.select_button)
+        buttons.addWidget(self.add_button)
+        buttons.addWidget(self.remove_button)
         buttons.addWidget(self.load_button)
         buttons.addStretch(1)
         layout = QtWidgets.QVBoxLayout(self)
@@ -132,6 +138,9 @@ class DataTableDialog(QtWidgets.QDialog):
         self.area_edit.returnPressed.connect(self.refresh)
         self.model_box.currentIndexChanged.connect(self._model_changed)
         self.load_button.clicked.connect(self.load_listed)
+        self.select_button.clicked.connect(lambda: self.select_listed("replace"))
+        self.add_button.clicked.connect(lambda: self.select_listed("add"))
+        self.remove_button.clicked.connect(lambda: self.select_listed("remove"))
         self.table.itemDoubleClicked.connect(self._show)
         self._model_changed()
 
@@ -238,6 +247,24 @@ class DataTableDialog(QtWidgets.QDialog):
         FreeCADGui.Selection.clearSelection()
         FreeCADGui.Selection.addSelection(obj)
         FreeCADGui.SendMsgToActiveView("ViewSelection")
+
+    def listed_tops(self) -> List[str]:
+        """Top-level city objects of everything the filter lists (not only the shown rows)."""
+        root = self.root()
+        with details.open_index(root) as index:
+            return list(dict.fromkeys(r["top"] for r in index.features(**self.filters())))
+
+    def select_listed(self, mode: str) -> None:
+        from . import fc_selection
+        root = self.root()
+        if root is None:
+            return
+        try:
+            now = fc_selection.select(root, self.listed_tops(), mode)
+        except (ValueError, details.DetailsError) as error:
+            self._fail(str(error))
+            return
+        self.status.setText("%d city objects of this model are selected." % len(now))
 
     def load_listed(self) -> None:
         root = self.root()

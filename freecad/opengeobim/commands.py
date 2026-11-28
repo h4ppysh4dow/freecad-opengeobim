@@ -3,9 +3,27 @@
 import FreeCAD
 import FreeCADGui
 
+from . import paths
 from .paths import (
     HELP_URL, ICON, ICON_CHECK, ICON_DETAILS, ICON_HELP, ICON_REPORT, ICON_SPEC, ICON_TABLE,
     ICON_VERSION)
+
+
+def _has_models() -> bool:
+    doc = FreeCAD.ActiveDocument
+    return doc is not None and any("OriginEasting" in o.PropertiesList for o in doc.Objects)
+
+
+def _view3d():
+    """The active 3D view, or ``None`` (with a message) if another kind of view is active."""
+    view = FreeCADGui.ActiveDocument.ActiveView if FreeCADGui.ActiveDocument else None
+    if view is None or not hasattr(view, "getViewDirection"):
+        FreeCAD.Console.PrintError("openGeoBIM: switch to the 3D view first.\n")
+        return None
+    return view
+
+
+ASK_BEFORE_LOADING = 200
 
 
 class ImportCityGML:
@@ -41,16 +59,94 @@ class ImportCityGML:
                 importer.insert(path, doc.Name)
 
 
+class SelectMode:
+    """Drag an area or click buildings to select them."""
+
+    def GetResources(self):
+        return {
+            "Pixmap": paths.ICON_SELECT,
+            "MenuText": "Select",
+            "ToolTip": "Select buildings: drag an area (Shift+drag unselects), click single "
+                       "buildings to select or unselect them; Esc ends. Hold Ctrl while "
+                       "starting the command to select only buildings completely inside the area",
+        }
+
+    def IsActive(self):
+        from . import select_mode
+        return select_mode.active() or _has_models()
+
+    def Activated(self):
+        from PySide import QtCore, QtWidgets
+
+        from . import pick_mode, select_mode
+        view = _view3d()
+        if view is None:
+            return
+        if pick_mode.active():
+            pick_mode.toggle(view)
+        ctrl = bool(QtWidgets.QApplication.keyboardModifiers() & QtCore.Qt.ControlModifier)
+        select_mode.toggle(view, inside_only=ctrl)
+
+
+class InvertSelection:
+    def GetResources(self):
+        return {"Pixmap": paths.ICON_INVERT, "MenuText": "Invert selection",
+                "ToolTip": "Select everything that is not selected, in all models of the document"}
+
+    def IsActive(self):
+        return _has_models()
+
+    def Activated(self):
+        from . import details, fc_selection
+        try:
+            fc_selection.invert_all(FreeCAD.ActiveDocument)
+        except details.DetailsError as error:
+            FreeCAD.Console.PrintError("openGeoBIM: %s\n" % error)
+            return
+        FreeCAD.Console.PrintMessage("openGeoBIM: %d city objects selected\n"
+                                     % fc_selection.count(FreeCAD.ActiveDocument))
+
+
+class ClearSelection:
+    def GetResources(self):
+        return {"Pixmap": paths.ICON_CLEAR, "MenuText": "Clear selection",
+                "ToolTip": "Unselect everything"}
+
+    def IsActive(self):
+        from . import fc_selection
+        return _has_models() and fc_selection.count(FreeCAD.ActiveDocument) > 0
+
+    def Activated(self):
+        from . import fc_selection
+        fc_selection.clear(FreeCAD.ActiveDocument)
+
+
+class Collections:
+    """Save the selection under a name and recall saved selections."""
+
+    def GetResources(self):
+        return {"Pixmap": paths.ICON_COLLECTIONS, "MenuText": "Collections...",
+                "ToolTip": "Save the current selection as a named collection, or make a saved "
+                           "collection the selection again"}
+
+    def IsActive(self):
+        return _has_models()
+
+    def Activated(self):
+        from . import collections_dialog
+        collections_dialog.show(FreeCAD.ActiveDocument)
+
+
 class LoadDetails:
-    """Load the full semantic model of buildings picked in an overview."""
+    """Load the full semantic model of the selected buildings of an overview."""
 
     def GetResources(self):
         return {
             "Pixmap": ICON_DETAILS,
             "MenuText": "Load details",
-            "ToolTip": "Load buildings of an overview as CAD objects with all surfaces and "
-                       "attributes: loads the selected building, or starts a pick mode in "
-                       "which every click loads one (Esc ends)",
+            "ToolTip": "Load the selected buildings of an overview as CAD objects with all "
+                       "surfaces and attributes. With nothing selected: a pick mode in which "
+                       "every click loads one building (Esc ends)",
         }
 
     def IsActive(self):
@@ -60,31 +156,44 @@ class LoadDetails:
             doc is not None and any(fc_overview.is_overview(o) for o in doc.Objects))
 
     def Activated(self):
-        from . import details, pick_mode
+        from PySide import QtWidgets
+
+        from . import details, fc_selection, pick_mode, select_mode
         doc = FreeCAD.ActiveDocument
-        view = FreeCADGui.ActiveDocument.ActiveView
-        if not hasattr(view, "getViewDirection"):
-            FreeCAD.Console.PrintError("openGeoBIM: switch to the 3D view first.\n")
+        view = _view3d()
+        if view is None:
             return
         if pick_mode.active():
             pick_mode.toggle(view)
             return
-        picked = details.picked_features(FreeCADGui.Selection.getSelectionEx(),
-                                         tuple(view.getViewDirection()))
+        todo = []
+        for root in fc_selection.models(doc):
+            if details.is_overview_model(root):
+                have = set(details.loaded(root))
+                ids = [i for i in fc_selection.selected(root) if i not in have]
+                if ids:
+                    todo.append((root, ids))
+        total = sum(len(ids) for _, ids in todo)
+        if total == 0:
+            if select_mode.active():
+                select_mode.toggle(view)
+            pick_mode.toggle(view)           # nothing selected: let the user click buildings
+            return
+        if total > ASK_BEFORE_LOADING:
+            answer = QtWidgets.QMessageBox.question(
+                FreeCADGui.getMainWindow(), "Load details",
+                "Load %d selected city objects as CAD objects? This takes about %d seconds "
+                "and memory grows with every object." % (total, max(1, total // 8)))
+            if answer != QtWidgets.QMessageBox.Yes:
+                return
         created = []
         try:
-            for root_name, tops in picked.items():
-                created += details.load_details(doc.getObject(root_name), tops)
+            for root, ids in todo:
+                created += details.load_details(root, ids)
         except details.DetailsError as error:
             FreeCAD.Console.PrintError("openGeoBIM: %s\n" % error)
             return
-        if created:
-            FreeCADGui.Selection.clearSelection()
-            for obj in created:
-                FreeCADGui.Selection.addSelection(obj)
-            FreeCAD.Console.PrintMessage("openGeoBIM: loaded %s\n" % ", ".join(o.Label for o in created))
-        else:
-            pick_mode.toggle(view)           # nothing usable selected: let the user click
+        FreeCAD.Console.PrintMessage("openGeoBIM: loaded %d city objects with details\n" % len(created))
 
 
 class ShowVersion:
@@ -236,14 +345,20 @@ class Help:
 
 
 # The workbench is organised in sections. Each section is a toolbar of its own and a block
-# of the menu. Sections without commands are planned and appear once they have content:
+# of the menu. The selection is the central tool: Details, Transform and the export work
+# on what is selected. Sections without commands are planned and appear once they have
+# content:
 #   Layers    - layer view toggles, level of information
-#   Transform - merge tiles, export parts
+#   Transform - extract and merge the selection, export parts
 # Saving and loading documents are FreeCAD's own commands (File menu, standard toolbar);
 # the CityGML export will join the File section.
 SECTIONS = (
     ("File", (("OpenGeoBIM_ImportCityGML", ImportCityGML),)),
     ("Layers", ()),
+    ("Select", (("OpenGeoBIM_Select", SelectMode),
+                ("OpenGeoBIM_InvertSelection", InvertSelection),
+                ("OpenGeoBIM_ClearSelection", ClearSelection),
+                ("OpenGeoBIM_Collections", Collections))),
     ("Transform", ()),
     ("Details", (("OpenGeoBIM_LoadDetails", LoadDetails),)),
     ("Data", (("OpenGeoBIM_DataTable", DataTable),

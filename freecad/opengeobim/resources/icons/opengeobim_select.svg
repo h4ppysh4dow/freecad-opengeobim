@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Select</title>
+  <rect x="7" y="9" width="42" height="36" fill="#ffd11a" fill-opacity="0.35" stroke="#3a3a3a" stroke-width="2.5" stroke-dasharray="6 4"/>
+  <rect x="14" y="16" width="10" height="10" fill="#ffd11a" stroke="#3a3a3a" stroke-width="2"/>
+  <rect x="30" y="24" width="12" height="13" fill="#ffd11a" stroke="#3a3a3a" stroke-width="2"/>
+  <path d="M40 34 L58 44 L50 47 L55 57 L50 59 L45 49 L40 55 Z" fill="#ffffff" stroke="#3a3a3a" stroke-width="2.5" stroke-linejoin="round"/>
+</svg>
