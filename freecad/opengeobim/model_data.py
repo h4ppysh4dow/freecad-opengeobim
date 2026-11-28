@@ -245,3 +245,26 @@ def held_from(doc_models, path: str, stamp: str) -> Optional[set]:
                 return None
             held.update(ids)
     return held
+
+
+def export(root, target: str) -> dict:
+    """Write all city objects of the model ``root`` (a set or an imported file) to the new
+    CityGML file ``target``; returns the export report. The objects are copied from their
+    files; see ``citygml.export``."""
+    from .citygml.export import export_members
+    mapping = member_sources(root)
+    opened = []
+    try:
+        items = []
+        for k, source, own in _per_source(root):
+            index = open_source(source)
+            opened.append(index)
+            if own is None:
+                ids = [f["gml_id"] for f in index.features(top_level_only=True)]
+            else:
+                ids = [i for i in member_ids(root) if mapping[i] == k]
+            items.append((index, ids))
+        return export_members(target, items)
+    finally:
+        for index in opened:
+            index.close()

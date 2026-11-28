@@ -843,6 +843,98 @@ class ImportTest(unittest.TestCase):
         west_now = {k: v for k, v in snapshot().items() if k[0].startswith("W")}
         self.assertEqual(west_now, {k: v for k, v in reference.items() if k[0].startswith("W")})
 
+    def test_exported_set_imports_as_the_same_buildings(self):
+        # Export and import tested against each other: a set from two files is exported,
+        # the export imported again (as overview and as CAD objects) and compared.
+        import shutil
+        from freecad.opengeobim import details, fc_overview, fc_selection as sel, model_data, sets
+        folder = tempfile.mkdtemp()
+        first = fixture("v1_lod2_xlink_solid.gml")
+        second = os.path.join(folder, "second.gml")
+        with open(first, encoding="utf-8") as fh:
+            text = fh.read().replace('"B', '"C').replace("#B", "#C").replace("642500", "642600").replace("642510", "642610").replace("642520", "642620")
+        with open(second, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        self.run_import("v1_lod2_xlink_solid.gml", overview=True)
+        self.importer.import_citygml(second, self.doc, self.scene.Options(overview=True))
+        one, two = sel.models(self.doc)
+        sel.select(one, ["B1"]); sel.select(two, ["C1", "C2"])
+        merged = sets.create_set(self.doc, "Merged")
+
+        def measures(root):
+            return {o.SurfaceType: (o.Mesh.CountFacets, round(o.Mesh.Area, 3), sorted(o.FeatureIds))
+                    for o in root.Group if fc_overview.is_overview(o)}
+        expected = measures(merged)
+        target = os.path.join(folder, "merged.gml")
+        report = model_data.export(merged, target)
+        self.assertEqual((report["city_objects"], report["citygml_version"], len(report["sources"])),
+                         (3, "1.0", 2))
+        # the export stands on its own: it works after the sources are gone from the document
+        again = FreeCAD.newDocument("Again")
+        try:
+            imported = self.importer.import_citygml(target, again, self.scene.Options(overview=True))
+            (root,) = sel.models(again)
+            self.assertEqual(sel.universe(root), ["B1", "C1", "C2"])
+            self.assertEqual(measures(root), expected)
+            self.assertEqual(imported["checks"], {"open-solid": 2})          # B1 and C1, as before
+            self.assertEqual((root.CityGMLVersion, root.SrsName), (one.CityGMLVersion, one.SrsName))
+            (c1,) = details.load_details(root, ["C1"])
+            self.assertEqual((c1.SourceFile, c1.MeasuredHeight), (target, by_gml_id(again, "C1").MeasuredHeight))
+        finally:
+            FreeCAD.closeDocument(again.Name)
+        full = FreeCAD.newDocument("FullAgain")
+        try:
+            self.importer.import_citygml(target, full, self.scene.Options())
+            original = FreeCAD.newDocument("Original")
+            try:
+                self.importer.import_citygml(second, original, self.scene.Options())
+
+                def describe(doc, gml_id):
+                    obj = [o for o in doc.Objects if getattr(o, "GmlId", None) == gml_id][0]
+                    props = {p: getattr(obj, p) for p in obj.PropertiesList
+                             if obj.getGroupOfProperty(p) in ("Attributes", "Generic attributes", "Semantics")}
+                    shapes = sorted((o.SurfaceType, round(o.Shape.Area, 3)) for o in obj.Group
+                                    if "SurfaceType" in o.PropertiesList)
+                    return props, shapes
+                for gml_id in ("C1", "C2", "C2_P1"):
+                    self.assertEqual(describe(full, gml_id), describe(original, gml_id), gml_id)
+            finally:
+                FreeCAD.closeDocument(original.Name)
+        finally:
+            FreeCAD.closeDocument(full.Name)
+        # an imported file can be exported as well; an empty model cannot
+        rest = os.path.join(folder, "rest.gml")
+        self.assertEqual(sel.universe(one), ["B2"])                  # what the set left behind
+        self.assertEqual(model_data.export(one, rest)["city_objects"], 1)
+        self.assertEqual(sel.universe(two), [])
+        with self.assertRaises(ValueError):
+            model_data.export(two, os.path.join(folder, "empty.gml"))
+        self.assertFalse(os.path.exists(os.path.join(folder, "empty.gml")))
+
+    def test_export_of_mixed_versions_is_refused_with_a_reason(self):
+        from freecad.opengeobim import fc_selection as sel, model_data, sets
+        self.run_import("v1_lod2_xlink_solid.gml", overview=True)
+        self.run_import("v3_versions_interior.gml", overview=True)
+        v1, v3 = sel.models(self.doc)
+        sel.select(v1, ["B1"]); sel.select(v3, ["B_A"])
+        mixed = sets.create_set(self.doc, "Mixed")
+        target = os.path.join(tempfile.mkdtemp(), "mixed.gml")
+        with self.assertRaises(ValueError) as error:
+            model_data.export(mixed, target)
+        self.assertIn("different CityGML versions", str(error.exception))
+        self.assertFalse(os.path.exists(target))
+        # a set of one version exports as that version, here CityGML 3.0 with its interior
+        sel.select(mixed, ["B1"]); sets.remove_selection(self.doc)
+        report = model_data.export(mixed, target)
+        self.assertEqual((report["city_objects"], report["citygml_version"]), (1, "3.0"))
+        other = FreeCAD.newDocument("V3")
+        try:
+            self.importer.import_citygml(target, other, self.scene.Options())
+            rooms = [o.Label for o in other.Objects if getattr(o, "FeatureType", "") == "bldg:BuildingRoom"]
+            self.assertEqual(rooms, ["BuildingRoom Wohnen", "BuildingRoom Schlafen"])
+        finally:
+            FreeCAD.closeDocument(other.Name)
+
     def test_same_id_from_two_files_cannot_share_a_set(self):
         import shutil
         from freecad.opengeobim import fc_selection as sel, sets

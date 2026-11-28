@@ -30,7 +30,7 @@ from .geometry import Bounds, surface_area
 from .model import CityModel, Feature, GenericAttribute, polygon_index
 from .reader import stream
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE source (
@@ -128,6 +128,21 @@ def _bounds(features: Iterable[Feature], polygons: Dict[str, Any]) -> Tuple[Opti
     return (None,) * 6 if box is None else box[0] + box[1]
 
 
+_NOT_ELEMENTS = re.compile(rb"<!--.*?-->|<\?.*?\?>|<!DOCTYPE[^>]*>", re.S)
+
+
+def strip_prolog(head: bytes) -> bytes:
+    """``head`` without comments, processing instructions and DOCTYPE. A comment may contain
+    text that looks like a tag; it must not be taken for the root element."""
+    return _NOT_ELEMENTS.sub(b"", head)
+
+
+def root_tag_name(head: bytes) -> bytes:
+    """Qualified name of the first element in ``head`` (the root element), or ``b""``."""
+    match = _ROOT_TAG.search(strip_prolog(head))
+    return match.group(1) if match else b""
+
+
 # ---------------------------------------------------------------- member positions
 
 def member_spans(path: str) -> Tuple[List[Tuple[int, int]], bytes, int]:
@@ -153,11 +168,7 @@ def member_spans(path: str) -> Tuple[List[Tuple[int, int]], bytes, int]:
             spans.append((start.start(), end.end()))
             pos = end.end()
         header_end = spans[0][0] if spans else size
-        root = b""
-        head = data[:min(header_end, 1 << 20)]
-        for m in _ROOT_TAG.finditer(head):
-            root = m.group(1)                # first element start tag (prolog and comments
-            break                            # start with "<?" or "<!" and do not match)
+        root = root_tag_name(data[:min(header_end, 1 << 20)])
     return spans, root, header_end
 
 

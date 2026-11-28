@@ -135,6 +135,70 @@ class Collections:
         collections_dialog.show(FreeCAD.ActiveDocument)
 
 
+def _choose_model(doc, title: str, text: str):
+    """A model of the document (set or imported file): the one selected in the tree, the only
+    one, or the user's choice from a list (sets first). ``None`` if the user cancels."""
+    from PySide import QtWidgets
+
+    from . import fc_selection, sets
+    from .links import model_root
+    models = sorted(fc_selection.models(doc), key=lambda m: (not sets.is_set(m), m.Label))
+    for obj in FreeCADGui.Selection.getSelection():
+        root = model_root(obj)
+        if root is not None and root.Name in [m.Name for m in models]:
+            return root
+    if len(models) == 1:
+        return models[0]
+    label, ok = QtWidgets.QInputDialog.getItem(
+        FreeCADGui.getMainWindow(), title, text, [m.Label for m in models], 0, False)
+    return next(m for m in models if m.Label == label) if ok else None
+
+
+class ExportCityGML:
+    """Write a set or an imported file to a new CityGML file."""
+
+    def GetResources(self):
+        return {
+            "Pixmap": paths.ICON_EXPORT,
+            "MenuText": "Export CityGML...",
+            "ToolTip": "Write a set (or an imported file) to a new CityGML file. The city "
+                       "objects are copied unchanged from their files, so the new file has "
+                       "the CityGML version of its sources and is independent of them",
+        }
+
+    def IsActive(self):
+        return _has_models()
+
+    def Activated(self):
+        from PySide import QtWidgets
+
+        from . import fc_selection, model_data
+        doc = FreeCAD.ActiveDocument
+        root = _choose_model(doc, "Export CityGML", "Set or file to export:")
+        if root is None:
+            return
+        count = len(fc_selection.universe(root))
+        if count == 0:
+            FreeCAD.Console.PrintError("openGeoBIM: %s is empty - nothing to export.\n" % root.Label)
+            return
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            FreeCADGui.getMainWindow(),
+            "Export %s (%d city objects) as CityGML" % (root.Label, count),
+            root.Label.replace(".gml", "") + "_export.gml", "CityGML (*.gml)")
+        if not path:
+            return
+        try:
+            report = model_data.export(root, path)
+        except (ValueError, model_data.DataError) as error:
+            FreeCAD.Console.PrintError("openGeoBIM: %s\n" % error)
+            return
+        FreeCAD.Console.PrintMessage(
+            "openGeoBIM: exported %d city objects as CityGML %s to %s (%.1f MB). Versions and "
+            "global appearances of the source files are not part of the export.\n"
+            % (report["city_objects"], report["citygml_version"], report["file"],
+               report["bytes"] / 1e6))
+
+
 def _selected_raw_models():
     """Imported files (models in Raw) that are selected in the tree, themselves or by one of
     their objects."""
@@ -615,13 +679,13 @@ class Help:
 # on what is selected. Sections without commands are planned and appear once they have
 # content:
 #   Layers    - layer view toggles, level of information
-#   (Transform will also get the CityGML export of a set)
 # An entry is (command name, class) or, for a drop-down, (command name, class, members): the
 # toolbar shows the drop-down, the menu lists its members.
 # Saving and loading documents are FreeCAD's own commands (File menu, standard toolbar);
 # the CityGML export will join the File section.
 SECTIONS = (
     ("File", (("OpenGeoBIM_ImportCityGML", ImportCityGML),
+              ("OpenGeoBIM_ExportCityGML", ExportCityGML),
               ("OpenGeoBIM_DetachFile", DetachFile))),
     ("Layers", ()),
     ("Select", (("OpenGeoBIM_Select", SelectMode),

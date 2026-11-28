@@ -188,3 +188,31 @@ def test_text_and_findings_filters(v3, tmp_path):
         flagged = list(index.features(with_findings=True))
         assert sum(f["findings"] for f in flagged) == 4 and index.count_features(with_findings=True) == len(flagged)
         assert len(list(index.features(limit=2))) == 2 and index.count_features() == index.count()
+
+
+def test_root_element_is_found_behind_a_comment_that_mentions_tags(tmp_path):
+    # Found while building the export: the Lyon example starts with a comment that contains
+    # "<tag>" and "<versionMember>"; the first of them was taken for the root element.
+    from freecad.opengeobim.citygml.index import root_tag_name
+    path = str(FIX / "ogc" / "historicalSuccession_CityGML_3.0_LOD2_Versioning.gml")
+    spans, root, _ = member_spans(path)
+    assert root == b"core:CityModel" and len(spans) == 4
+    assert root_tag_name(b'<?xml version="1.0"?><!-- <a> --><!DOCTYPE x><r:Root x="1">') == b"r:Root"
+    with build_index(path, str(tmp_path / "i.sqlite")) as index:
+        assert index.source["root_tag"] == "core:CityModel"
+        index.db.execute("UPDATE source SET path = path")           # keep the source current
+        tops = [f["gml_id"] for f in index.features(top_level_only=True)]
+        # reading by position works on its own: no fallback to streaming is needed
+        import freecad.opengeobim.citygml.index as module
+        original = module.stream
+        calls = []
+
+        def counting(source, *args):
+            calls.append(isinstance(source, str))
+            return original(source, *args)
+        module.stream = counting
+        try:
+            assert sorted(index.read_members(tops)) == sorted(tops)
+        finally:
+            module.stream = original
+        assert calls and not any(calls)                              # only fragments were parsed
