@@ -95,16 +95,15 @@ repository into FreeCAD's `Mod` directory:
 | Shapes, document objects, appearance | `fc_shapes.py`, `fc_document.py`, `fc_view.py` | FreeCAD |
 | Entry points and GUI | `importer.py`, `init_gui.py`, `commands.py` | FreeCAD |
 
-The reader is developed in
-[openGeoBIM](https://github.com/h4ppysh4dow/openGeoBIM) and copied verbatim by
-`tools/sync_core.py`, which records the source commit and file hashes in
-`citygml/VENDORED.json`. Do not edit the copy.
+The `citygml` package (reader, neutral model, inspector) is maintained here
+and needs only the standard library. It works without FreeCAD:
+
+    python -m freecad.opengeobim.citygml.inspect file.gml [--json]
 
 ## Tests
 
     tools/test.sh unit      # reader and build plan, plain Python 3.11
     tools/test.sh freecad   # import inside headless FreeCAD 1.1.4
-    python3 tools/sync_core.py --check
 
 Both run in containers. The FreeCAD image needs the official
 `FreeCAD_1.1.4.AppImage` in `docker/freecad/`.

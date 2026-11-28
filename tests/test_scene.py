@@ -193,3 +193,14 @@ def test_shapes_around_interior_features_are_flagged_as_enclosing():
     assert not any(s.encloses for r in rooms for s in r.shapes)
     wall = next(n for n in walk([building_a]) if n.type == "BuildingConstructiveElement")
     assert all(s.encloses for s in wall.shapes)                # contains the window
+
+
+def test_core_is_importable_and_usable_without_freecad():
+    import subprocess
+    import sys
+    from conftest import ROOT
+    code = ("import sys; from freecad.opengeobim import citygml; "
+            "m = citygml.read(sys.argv[1]); assert 'FreeCAD' not in sys.modules; print(m.version)")
+    out = subprocess.run([sys.executable, "-c", code, str(FIXTURES / "v3_versions_interior.gml")],
+                         cwd=str(ROOT), capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "3.0"
