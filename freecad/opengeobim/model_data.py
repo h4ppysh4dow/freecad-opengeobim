@@ -103,9 +103,9 @@ def member_sources(root) -> Optional[Dict[str, int]]:
     ids = member_ids(root)
     if ids is None:
         return None
-    if MEMBER_SOURCES_PROPERTY in root.PropertiesList:
+    if SOURCES_PROPERTY in root.PropertiesList:     # a set: one entry per member
         return dict(zip(ids, getattr(root, MEMBER_SOURCES_PROPERTY)))
-    return {i: 0 for i in ids}
+    return {i: 0 for i in ids}                      # an imported file has one source
 
 
 def set_members(root, ids: List[str], source_of: Optional[List[int]] = None) -> None:
@@ -192,13 +192,15 @@ def extent(root) -> Optional[Tuple[float, float, float, float]]:
             max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
-def read_members(root, tops: Iterable[str]) -> Tuple[Dict[str, List[Feature]], Dict[str, Dict[str, List[str]]]]:
-    """Full geometry of the given top-level city objects, read from their files, and the
-    check findings of each (top gml:id -> feature gml:id -> messages)."""
+def read_members(root, tops: Iterable[str]):
+    """Full geometry of the given top-level city objects, read from their files; the check
+    findings of each (top gml:id -> feature gml:id -> messages); and the file each was read
+    from (top gml:id -> path)."""
     wanted = list(dict.fromkeys(tops))
     mapping = member_sources(root)
     groups: Dict[str, List[Feature]] = {}
     findings: Dict[str, Dict[str, List[str]]] = {}
+    origin: Dict[str, str] = {}
     for k, source, own in _per_source(root):
         mine = [t for t in wanted if (own is None or t in own) and
                 (mapping is None or mapping.get(t) == k)]
@@ -213,5 +215,33 @@ def read_members(root, tops: Iterable[str]) -> Tuple[Dict[str, List[Feature]], D
                     if messages:
                         by_feature[part["gml_id"]] = messages
                 findings[top] = by_feature
+                origin[top] = source.path
         groups.update(found)
-    return groups, findings
+    return groups, findings, origin
+
+
+def source_paths(root) -> List[str]:
+    """Paths of the files of a model, read from its properties only (no index is opened)."""
+    if SOURCES_PROPERTY in root.PropertiesList:
+        return [entry[0] for entry in json.loads(getattr(root, SOURCES_PROPERTY))]
+    return [root.SourceFile]
+
+
+def held_from(doc_models, path: str, stamp: str) -> Optional[set]:
+    """gml:ids the given models already hold from the file ``path`` in the state ``stamp``;
+    ``None`` if one of them holds the whole file."""
+    held: set = set()
+    for root in doc_models:
+        if SOURCES_PROPERTY in root.PropertiesList:
+            entries = json.loads(getattr(root, SOURCES_PROPERTY))
+            mapping = member_sources(root) or {}
+            for k, entry in enumerate(entries):
+                if entry[0] == path and entry[2] == stamp:
+                    held.update(i for i, s in mapping.items() if s == k)
+        elif root.SourceFile == path and \
+                getattr(root, INDEX_STAMP_PROPERTY, stamp) == stamp:
+            ids = member_ids(root)
+            if ids is None:
+                return None
+            held.update(ids)
+    return held

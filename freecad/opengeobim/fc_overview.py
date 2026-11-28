@@ -183,34 +183,40 @@ def feature_at_point(obj, point, direction) -> Optional[str]:
 def remove_features(obj, feature_ids) -> int:
     """Take the facets of the given city objects out of an overview mesh; returns how many
     facets were removed. The remaining facets keep their order, and the bookkeeping is
-    updated to match."""
+    updated to match.
+
+    The mesh is rebuilt from the facets that stay. Deleting facets in place
+    (``Mesh.removeFacets``) crashed FreeCAD 1.1.4 on meshes that had been merged and edited
+    before; building from a list of facets has no such history to trip over. The rebuilt
+    mesh has no highlight segments: callers refresh the highlighting afterwards.
+    """
     if not is_overview(obj) or not obj.FacetIndexValid:
         return 0
     drop = set(feature_ids)
     ids, starts = obj.FeatureIds, obj.FacetStarts
     total = obj.Mesh.CountFacets
-    facets: List[int] = []
+    keep: List[int] = []
     new_ids: List[str] = []
     new_starts: List[int] = []
     removed = 0
     for i, gml_id in enumerate(ids):
         first = starts[i]
         end = starts[i + 1] if i + 1 < len(starts) else total
+        if not 0 <= first <= end <= total:
+            raise ValueError("facet bookkeeping of %s is inconsistent at %s" % (obj.Label, gml_id))
         if gml_id in drop:
-            facets.extend(range(first, end))
             removed += end - first
         else:
             new_ids.append(gml_id)
-            new_starts.append(first - removed)
-    if not facets:
+            new_starts.append(len(keep))
+            keep.extend(range(first, end))
+    if removed == 0:
         return 0
-    mesh = obj.Mesh.copy()
-    mesh.removeFacets(facets)
-    valid = mesh.CountFacets == total - removed
+    mesh = obj.Mesh.meshFromSegment(keep) if keep else Mesh.Mesh()
     obj.Mesh = mesh
     obj.FeatureIds = new_ids
     obj.FacetStarts = new_starts
-    obj.FacetIndexValid = valid
+    obj.FacetIndexValid = mesh.CountFacets == len(keep)
     obj.Label = "%s (%d objects)" % (obj.SurfaceType, len(new_ids))
     return removed
 
@@ -255,11 +261,12 @@ def highlight_features(obj, feature_ids, color) -> int:
     return len(facets)
 
 
-def move_features(parts, doc, parent):
-    """Move city objects out of overview meshes into one new overview mesh below ``parent``.
+def move_features(parts, doc, parent, into=None):
+    """Move city objects out of overview meshes into one overview mesh below ``parent``.
 
     ``parts`` is a list of (overview mesh object, gml:ids to take from it); the objects must
-    show the same surface type. Returns the new object, or ``None`` if nothing was taken.
+    show the same surface type. The facets go into the existing mesh object ``into`` if given,
+    else into a new one. Returns that object, or ``None`` if nothing was taken.
     Nothing is copied: the facets leave their meshes. Facets keep their order.
     """
     merged = None
@@ -267,9 +274,16 @@ def move_features(parts, doc, parent):
     ids: List[str] = []
     starts: List[int] = []
     count = 0
+    if into is not None:
+        total = into.Mesh.CountFacets
+        merged = into.Mesh.meshFromSegment(list(range(total))) if into.Mesh.countSegments() \
+            else into.Mesh.copy()                      # without highlight segments
+        if merged.CountFacets != total or not into.FacetIndexValid:
+            return None
+        key, ids, starts, count = into.SurfaceType, list(into.FeatureIds), list(into.FacetStarts), total
     taken = []
     for obj, feature_ids in parts:
-        if not is_overview(obj) or not obj.FacetIndexValid:
+        if not is_overview(obj) or not obj.FacetIndexValid or obj is into:
             continue
         wanted = set(feature_ids)
         own_ids, own_starts = obj.FeatureIds, obj.FacetStarts
@@ -293,9 +307,18 @@ def move_features(parts, doc, parent):
         ids.extend(moved)
         count += len(facets)
         taken.append((obj, moved))
-    if merged is None:
+    if not taken:
         return None
-    created = make_layer(doc, parent, key, merged, ids, starts, merged.CountFacets == count)
+    valid = merged.CountFacets == count
+    if into is None:
+        result = make_layer(doc, parent, key, merged, ids, starts, valid)
+    else:
+        result = into
+        result.Mesh = merged
+        result.FeatureIds = ids
+        result.FacetStarts = starts
+        result.FacetIndexValid = valid
+        result.Label = "%s (%d objects)" % (key, len(ids))
     for obj, moved in taken:
         remove_features(obj, moved)
-    return created
+    return result

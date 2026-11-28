@@ -183,16 +183,55 @@ class DetachFile:
             FreeCAD.Console.PrintMessage("openGeoBIM: %s detached\n" % label)
 
 
-class ExtractSelection:
-    """Move the selected buildings into a set of their own."""
+def _scope_text(doc) -> str:
+    from . import sets
+    scope = sets.scope(doc)
+    return "%d city objects are selected (also those outside the current view):\n    %s" % (
+        sum(count for _, count in scope),
+        "\n    ".join("%d in %s" % (count, root.Label) for root, count in scope))
+
+
+def _choose_set(doc, title: str, text: str, exclude=()):
+    """A set of the document: the one selected in the tree, the only one, or the user's
+    choice from a list. ``None`` if there is none or the user cancels."""
+    from PySide import QtWidgets
+
+    from . import sets
+    candidates = [s for s in sets.set_models(doc) if s.Name not in [e.Name for e in exclude]]
+    if not candidates:
+        FreeCAD.Console.PrintError("openGeoBIM: there is no set yet - create one first.\n")
+        return None
+    for obj in FreeCADGui.Selection.getSelection():
+        if obj.Name in [c.Name for c in candidates]:
+            return obj
+    if len(candidates) == 1:
+        return candidates[0]
+    label, ok = QtWidgets.QInputDialog.getItem(
+        FreeCADGui.getMainWindow(), title, text, [c.Label for c in candidates], 0, False)
+    return next(c for c in candidates if c.Label == label) if ok else None
+
+
+def _run(action, done: str):
+    """Run a set operation; show its error message or the result in the report view."""
+    from . import details
+    try:
+        result = action()
+    except (ValueError, details.DetailsError) as error:
+        FreeCAD.Console.PrintError("openGeoBIM: %s\n" % error)
+        return None
+    FreeCAD.Console.PrintMessage("openGeoBIM: " + done % result + "\n")
+    return result
+
+
+class CreateSet:
+    """Move the selected buildings into a new set."""
 
     def GetResources(self):
         return {
-            "Pixmap": paths.ICON_EXTRACT,
-            "MenuText": "Extract selection to a set...",
+            "Pixmap": paths.ICON_SET_CREATE,
+            "MenuText": "Create set...",
             "ToolTip": "Move the selected buildings into a new set: one flat model, whatever "
-                       "files the buildings come from. This cannot be undone; the source "
-                       "files stay unchanged",
+                       "files the buildings come from. A building is in one set at most",
         }
 
     def IsActive(self):
@@ -202,25 +241,166 @@ class ExtractSelection:
     def Activated(self):
         from PySide import QtWidgets
 
-        from . import details, fc_selection, sets, table_dialog
+        from . import sets
         doc = FreeCAD.ActiveDocument
-        scope = sets.scope(doc)
-        lines = ["%d from %s" % (count, table_dialog.model_label(root)) for root, count in scope]
         name, ok = QtWidgets.QInputDialog.getText(
-            FreeCADGui.getMainWindow(), "Extract selection to a set",
-            "%d city objects are selected:\n    %s\n\nThey move into a new set (also those "
-            "outside the current view).\nThis cannot be undone; the source files stay "
-            "unchanged.\n\nName of the set:"
-            % (sum(count for _, count in scope), "\n    ".join(lines)))
-        if not ok:
+            FreeCADGui.getMainWindow(), "Create set",
+            _scope_text(doc) + "\n\nThey move into a new set.\n\nName of the set:")
+        if ok:
+            _run(lambda: sets.create_set(doc, name).Label, "set \"%s\" created")
+
+
+class MergeSets:
+    """Move the buildings of other sets into one set."""
+
+    def GetResources(self):
+        return {
+            "Pixmap": paths.ICON_SET_MERGE,
+            "MenuText": "Merge sets...",
+            "ToolTip": "Move all buildings of other sets into one set; the emptied sets are "
+                       "removed. Select the sets in the tree (the first one is kept), or "
+                       "choose from a list",
+        }
+
+    def IsActive(self):
+        from . import sets
+        doc = FreeCAD.ActiveDocument
+        return doc is not None and len(sets.set_models(doc)) > 1
+
+    def Activated(self):
+        from . import sets
+        doc = FreeCAD.ActiveDocument
+        picked = [o for o in FreeCADGui.Selection.getSelection() if sets.is_set(o)]
+        if len(picked) >= 2:
+            target, others = picked[0], picked[1:]
+        else:
+            target = _choose_set(doc, "Merge sets", "Set to keep:")
+            if target is None:
+                return
+            other = _choose_set(doc, "Merge sets", "Set to move into %s:" % target.Label,
+                                exclude=[target])
+            if other is None:
+                return
+            others = [other]
+        FreeCADGui.Selection.clearSelection()
+        label = target.Label
+        _run(lambda: sets.merge_sets(doc, target, others), "%d city objects moved into " + label)
+
+
+class DeleteSet:
+    """Remove a set; its buildings go back to their files."""
+
+    def GetResources(self):
+        return {
+            "Pixmap": paths.ICON_SET_DELETE,
+            "MenuText": "Delete set...",
+            "ToolTip": "Remove a set. Its buildings move back to their files in Raw (a file "
+                       "that was detached is attached again for them)",
+        }
+
+    def IsActive(self):
+        from . import sets
+        doc = FreeCAD.ActiveDocument
+        return doc is not None and bool(sets.set_models(doc))
+
+    def Activated(self):
+        from PySide import QtWidgets
+
+        from . import fc_selection, sets
+        doc = FreeCAD.ActiveDocument
+        target = _choose_set(doc, "Delete set", "Set to delete:")
+        if target is None:
             return
-        try:
-            group = sets.extract_selection(doc, name)
-        except (ValueError, details.DetailsError) as error:
-            FreeCAD.Console.PrintError("openGeoBIM: %s\n" % error)
+        label = target.Label
+        answer = QtWidgets.QMessageBox.question(
+            FreeCADGui.getMainWindow(), "Delete set",
+            "Delete the set %s? Its %d city objects move back to their files in Raw."
+            % (label, len(fc_selection.universe(target))))
+        if answer != QtWidgets.QMessageBox.Yes:
             return
-        FreeCAD.Console.PrintMessage("openGeoBIM: set \"%s\" created with %d city objects\n"
-                                     % (group.Label, len(fc_selection.universe(group))))
+        FreeCADGui.Selection.clearSelection()
+        _run(lambda: sets.delete_set(doc, target), "set " + label + " deleted, %d city objects put back")
+
+
+class AddToSet:
+    """Move the selected buildings into an existing set."""
+
+    def GetResources(self):
+        return {
+            "Pixmap": paths.ICON_SET_ADD,
+            "MenuText": "Add selection to set...",
+            "ToolTip": "Move the selected buildings into an existing set (from files or from "
+                       "other sets)",
+        }
+
+    def IsActive(self):
+        from . import fc_selection, sets
+        doc = FreeCAD.ActiveDocument
+        return doc is not None and bool(sets.set_models(doc)) and fc_selection.count(doc) > 0
+
+    def Activated(self):
+        from . import sets
+        doc = FreeCAD.ActiveDocument
+        target = _choose_set(doc, "Add selection to set", _scope_text(doc) + "\n\nMove them into:")
+        if target is not None:
+            label = target.Label
+            _run(lambda: sets.add_selection(doc, target), "%d city objects moved into " + label)
+
+
+class RemoveFromSet:
+    """Move the selected buildings of sets back to their files."""
+
+    def GetResources(self):
+        return {
+            "Pixmap": paths.ICON_SET_REMOVE,
+            "MenuText": "Remove selection from set",
+            "ToolTip": "Move the selected buildings of sets back to their files in Raw (a file "
+                       "that was detached is attached again for them)",
+        }
+
+    def IsActive(self):
+        from . import fc_selection, sets
+        doc = FreeCAD.ActiveDocument
+        return doc is not None and any(fc_selection.selected(s) for s in sets.set_models(doc))
+
+    def Activated(self):
+        from . import sets
+        doc = FreeCAD.ActiveDocument
+        _run(lambda: sets.remove_selection(doc), "%d city objects moved back to their files")
+
+
+class SetTools:
+    """Drop-down: create, merge and delete sets."""
+
+    def GetCommands(self):
+        return ("OpenGeoBIM_CreateSet", "OpenGeoBIM_MergeSets", "OpenGeoBIM_DeleteSet")
+
+    def GetDefaultCommand(self):
+        return 0
+
+    def GetResources(self):
+        return {"Pixmap": paths.ICON_SETS, "MenuText": "Sets", "DropDownMenu": True,
+                "Exclusive": False, "ToolTip": "Create, merge and delete sets"}
+
+    def IsActive(self):
+        return _has_models()
+
+
+class EditSet:
+    """Drop-down: move buildings into and out of sets."""
+
+    def GetCommands(self):
+        return ("OpenGeoBIM_AddToSet", "OpenGeoBIM_RemoveFromSet")
+
+    def GetDefaultCommand(self):
+        return 0
+
+    def GetResources(self):
+        return {"Pixmap": paths.ICON_SET_EDIT, "MenuText": "Edit set", "DropDownMenu": True,
+                "Exclusive": False, "ToolTip": "Add the selection to a set or remove it from its set"}
+
+    def IsActive(self):
+        return _has_models()
 
 
 class LoadDetails:
@@ -435,7 +615,9 @@ class Help:
 # on what is selected. Sections without commands are planned and appear once they have
 # content:
 #   Layers    - layer view toggles, level of information
-#   Transform - extract and merge the selection, export parts
+#   (Transform will also get the CityGML export of a set)
+# An entry is (command name, class) or, for a drop-down, (command name, class, members): the
+# toolbar shows the drop-down, the menu lists its members.
 # Saving and loading documents are FreeCAD's own commands (File menu, standard toolbar);
 # the CityGML export will join the File section.
 SECTIONS = (
@@ -446,7 +628,12 @@ SECTIONS = (
                 ("OpenGeoBIM_InvertSelection", InvertSelection),
                 ("OpenGeoBIM_ClearSelection", ClearSelection),
                 ("OpenGeoBIM_Collections", Collections))),
-    ("Transform", (("OpenGeoBIM_ExtractSelection", ExtractSelection),)),
+    ("Transform", (
+        ("OpenGeoBIM_SetTools", SetTools, (("OpenGeoBIM_CreateSet", CreateSet),
+                                           ("OpenGeoBIM_MergeSets", MergeSets),
+                                           ("OpenGeoBIM_DeleteSet", DeleteSet))),
+        ("OpenGeoBIM_EditSet", EditSet, (("OpenGeoBIM_AddToSet", AddToSet),
+                                         ("OpenGeoBIM_RemoveFromSet", RemoveFromSet))))),
     ("Details", (("OpenGeoBIM_LoadDetails", LoadDetails),)),
     ("Data", (("OpenGeoBIM_DataTable", DataTable),
               ("OpenGeoBIM_ShowVersion", ShowVersion),
@@ -458,11 +645,19 @@ SECTIONS = (
 
 
 def register():
-    """Register all commands; returns [(section title, [command names])] without empty sections."""
+    """Register all commands; returns [(section title, toolbar command names, menu command
+    names)] without empty sections."""
     sections = []
-    for title, commands in SECTIONS:
-        for name, command in commands:
+    for title, entries in SECTIONS:
+        toolbar, menu = [], []
+        for entry in entries:
+            name, command = entry[0], entry[1]
+            members = entry[2] if len(entry) > 2 else ()
+            for member_name, member in members:
+                FreeCADGui.addCommand(member_name, member())
             FreeCADGui.addCommand(name, command())
-        if commands:
-            sections.append((title, [name for name, _ in commands]))
+            toolbar.append(name)
+            menu += [m for m, _ in members] if members else [name]
+        if entries:
+            sections.append((title, toolbar, menu))
     return sections

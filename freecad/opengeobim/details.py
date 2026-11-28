@@ -92,7 +92,7 @@ def load_details(root, tops: Iterable[str], options: Optional[Options] = None) -
               if t and t not in already and (own is None or t in own)]
     if not wanted:
         return []
-    groups, findings = model_data.read_members(root, wanted)
+    groups, findings, origin = model_data.read_members(root, wanted)
 
     builder = ModelBuilder.for_root(root)
     target = details_group(root)
@@ -107,7 +107,8 @@ def load_details(root, tops: Iterable[str], options: Optional[Options] = None) -
         shapes = builder.shape_stats
         failed, built = shapes.faces_failed, shapes.faces_exact + shapes.faces_fitted
         for node in plan_group(group, builder.origin, options or Options(), stats):
-            builder.add(node, parent=target, findings=findings.get(top))
+            builder.add(node, parent=target, findings=findings.get(top),
+                        source_file=origin.get(top))
             created.append(root.Document.getObject(builder.objects[node.feature_id]))
         done.append(top)
         if shapes.faces_failed == failed and shapes.faces_exact + shapes.faces_fitted > built:

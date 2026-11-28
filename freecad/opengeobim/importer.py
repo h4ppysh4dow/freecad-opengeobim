@@ -87,6 +87,41 @@ def _open_index_writer(filename: str, warnings: List[str]) -> Optional[IndexWrit
         return None
 
 
+def _chain(first, rest, index):
+    """``first`` followed by ``rest``; an unfinished index is discarded if reading fails."""
+    try:
+        if first is not None:
+            yield first
+        for item in rest:
+            yield item
+    except BaseException:
+        if index is not None:
+            index.abort()
+        raise
+
+
+class AlreadyAttached(ValueError):
+    """The file is already in the document."""
+
+
+def _held_in_document(doc, filename: str) -> set:
+    """gml:ids of ``filename`` that sets of the document already hold (they are not imported
+    a second time). Raises ``AlreadyAttached`` if the file itself is still in the document."""
+    from . import model_data
+    path = os.path.abspath(filename)
+    stat = os.stat(filename)
+    stamp = "%d:%d" % (stat.st_size, stat.st_mtime_ns)
+    models = [o for o in doc.Objects if "OriginEasting" in o.PropertiesList]
+    raw = [m for m in models if model_data.SOURCES_PROPERTY not in m.PropertiesList
+           and m.SourceFile == path]
+    if raw:
+        raise AlreadyAttached(
+            "%s is already in this document (%s). Detach it first to import it again."
+            % (os.path.basename(path), raw[0].Label))
+    held = model_data.held_from(models, path, stamp)
+    return held or set()
+
+
 def _by_feature(findings: List[Finding]) -> Dict[str, List[str]]:
     out: Dict[str, List[str]] = {}
     for f in findings:
@@ -118,9 +153,26 @@ def import_citygml(filename: str, doc, options: Optional[Options] = None,
     checker = Checker(check_settings or check_settings_from_preferences())
     findings: List[Finding] = []
     warnings: List[str] = []
+    held = _held_in_document(doc, filename)     # may refuse the import: before anything is written
     index = _open_index_writer(filename, warnings) if options.overview else None
     count = 0
-    for group in stream(filename, model):
+    imported: List[str] = []
+    try:
+        groups = stream(filename, model)
+        first = next(groups, None)
+    except BaseException:
+        if index is not None:
+            index.abort()
+        raise
+    for group in _chain(first, groups, index):
+        if held and group[0].id in held:
+            # not built a second time, but still part of the file: the checks need to know
+            # it (references to it are valid) and the index describes the whole file
+            skipped = checker.add_group(group)
+            if index is not None:
+                index.add_group(group, skipped)
+            continue
+        imported.append(group[0].id)
         if builder is None:
             origin = _choose_origin(doc, model, group)
             builder = ModelBuilder(doc, os.path.basename(filename), filename, origin)
@@ -139,7 +191,7 @@ def import_citygml(filename: str, doc, options: Optional[Options] = None,
             if overview is not None:
                 overview.add(node)
             else:
-                builder.add(node, findings=by_feature)
+                builder.add(node, findings=by_feature, source_file=os.path.abspath(filename))
         count += 1
         if count % PROGRESS_EVERY == 0:
             FreeCAD.Console.PrintMessage("openGeoBIM: %d city objects ...\n" % count)
@@ -147,6 +199,12 @@ def import_citygml(filename: str, doc, options: Optional[Options] = None,
         builder = ModelBuilder(doc, os.path.basename(filename), filename,
                                _choose_origin(doc, model, ()))
     builder.set_header(model)
+    if held:
+        from . import model_data
+        model_data.set_members(builder.root, imported)
+        warnings.append(
+            "%d city objects of this file are already in sets of this document and were not "
+            "imported again." % len(held))
     if overview is not None:
         overview.build(doc, builder.root)
     else:
@@ -269,5 +327,9 @@ def insert(filename: str, docname: str) -> None:
         doc = FreeCAD.getDocument(docname)
     except NameError:
         doc = FreeCAD.newDocument(docname)
-    import_citygml(filename, doc)
+    try:
+        import_citygml(filename, doc)
+    except AlreadyAttached as error:
+        FreeCAD.Console.PrintWarning("openGeoBIM: %s\n" % error)
+        return
     _fit_view(doc)

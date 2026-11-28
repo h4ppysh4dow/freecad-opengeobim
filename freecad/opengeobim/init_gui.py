@@ -13,9 +13,9 @@ class OpenGeoBIMWorkbench(FreeCADGui.Workbench):
     def Initialize(self):
         from . import commands
         menu = []
-        for title, names in commands.register():
-            self.appendToolbar("openGeoBIM " + title, names)
-            menu += (["Separator"] if menu else []) + names
+        for title, toolbar, items in commands.register():
+            self.appendToolbar("openGeoBIM " + title, toolbar)
+            menu += (["Separator"] if menu else []) + items
         self.appendMenu("openGeoBIM", menu)
 
     def GetClassName(self):

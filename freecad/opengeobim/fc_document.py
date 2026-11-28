@@ -36,6 +36,7 @@ INDEX_STAMP_PROPERTY = "IndexStamp"
 CONTAINER_PROPERTY = "ContainerKind"
 RAW, SETS = "Raw", "Sets"
 MEMBERS_PROPERTY = "MemberIds"
+FEATURE_SOURCE_PROPERTY = "SourceFile"
 ROOT_MARKER = "OriginEasting"           # property that identifies a root group
 
 
@@ -104,11 +105,17 @@ class ModelBuilder:
     # ------------------------------------------------------------ features
 
     def add(self, node: FeatureNode, parent=None,
-            findings: Optional[Dict[str, List[str]]] = None) -> None:
-        """Create ``node`` and its subtree; ``findings`` maps feature ids to check messages."""
+            findings: Optional[Dict[str, List[str]]] = None,
+            source_file: Optional[str] = None) -> None:
+        """Create ``node`` and its subtree; ``findings`` maps feature ids to check messages.
+        ``source_file`` is recorded on the object of ``node`` (a top-level city object), so
+        it stays traceable where it came from when it is moved into a set."""
         group = self.doc.addObject("App::DocumentObjectGroup", node.name)
         group.Label = node.label
         add_properties(group, node.props)
+        if source_file:
+            add_property(group, "string", FEATURE_SOURCE_PROPERTY, GROUP_GEOREF,
+                         "CityGML file this city object was read from", source_file)
         if findings and node.feature_id in findings:
             add_property(group, "strings", FINDINGS_PROPERTY, GROUP_CHECKS,
                          "what the checks found on this feature", findings[node.feature_id])

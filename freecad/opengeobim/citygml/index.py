@@ -168,9 +168,13 @@ class IndexWriter:
 
     def __init__(self, db_path: str, source_path: str) -> None:
         self.source_path = os.path.abspath(source_path)
-        if os.path.exists(db_path):
-            os.remove(db_path)
-        self.db = sqlite3.connect(db_path)
+        # Written next to the final file and moved into place when complete: an import that
+        # fails or is refused half-way never damages an index other models rely on.
+        self.db_path = db_path
+        self._work_path = db_path + ".tmp"
+        if os.path.exists(self._work_path):
+            os.remove(self._work_path)
+        self.db = sqlite3.connect(self._work_path)
         self.db.executescript(_SCHEMA)
         self.db.execute("PRAGMA user_version = %d" % SCHEMA_VERSION)
         self.db.execute("PRAGMA journal_mode = OFF")
@@ -236,9 +240,12 @@ class IndexWriter:
             (root.decode("ascii", "replace"), header_end))
         self.db.commit()
         self.db.close()
+        os.replace(self._work_path, self.db_path)
 
     def abort(self) -> None:
         self.db.close()
+        if os.path.exists(self._work_path):
+            os.remove(self._work_path)
 
 
 def build_index(source_path: str, db_path: str, settings: Optional[Settings] = None) -> "Index":

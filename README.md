@@ -50,7 +50,7 @@ The commands are grouped in sections, each a toolbar and a block of the menu:
 | --- | --- |
 | File | Import CityGML (one or several files), Detach file |
 | Select | Select (drag an area, click buildings), Invert selection, Clear selection, Collections |
-| Transform | Extract selection to a set |
+| Transform | Sets (create, merge, delete), Edit set (add selection, remove selection) |
 | Details | Load details of the selected buildings of an overview |
 | Data | Data table, Show version, Check report |
 | Tools | Import report |
@@ -80,8 +80,8 @@ yellow in an overview and is saved with the document.
 
 ### Sets
 
-*Extract selection to a set* moves the selected buildings into a model of
-their own:
+A set is a named group of buildings. *Create set* moves the selected buildings
+into a new one:
 
     Raw                      imported files
       640_5358.gml
@@ -93,16 +93,27 @@ their own:
         WallSurface
         Details - Old town   buildings of the set that were loaded as CAD objects
 
-- Extracting **moves**: the buildings leave the model they were in, nothing is
-  duplicated. Hide *Raw* (eye symbol in the tree) to see a set on its own.
-- A set is **flat**. It may take buildings from several files - this is how
+The two drop-down tools of the *Transform* section:
+
+| Tool | Command | What it does |
+| --- | --- | --- |
+| Sets | Create set | moves the selection into a new set |
+| | Merge sets | moves the buildings of other sets into one set |
+| | Delete set | moves the buildings of a set back to their files and removes the set |
+| Edit set | Add selection to set | moves the selection into an existing set (from files or other sets) |
+| | Remove selection from set | moves selected buildings of sets back to their files |
+
+- Everything **moves**; nothing is copied. A building is in exactly one place:
+  in the file it was imported with, or in one set. Hide *Raw* (eye symbol in
+  the tree) to see the sets on their own.
+- A set is **flat**. It may hold buildings from several files - this is how
   tiles are merged - and does not show which file a building came from. It
-  remembers that internally, because details and attributes are read from the
-  files.
+  remembers that internally, and every building loaded with details carries
+  the property `SourceFile`.
 - A set is a model like any other: select in it, load details on demand, list
-  it in the data table, or extract a smaller set from it.
-- Extracting **cannot be undone**. The files are never changed; importing a
-  file again brings everything back.
+  it in the data table.
+- FreeCAD's undo does not cover these moves; *Remove selection from set* and
+  *Delete set* put buildings back. The files are never changed.
 - Two buildings with the same gml:id from different files cannot be in one set.
 
 ### Attached files
@@ -112,6 +123,11 @@ file. *Detach file* removes an imported file from the document again (select
 it in the tree first). Sets keep the buildings they took and keep working,
 because a set holds its sources itself - as long as the files stay where they
 are. Data is copied only when a set is exported (planned).
+
+Importing a file again does not duplicate anything: a file that is still in
+the document is refused, and buildings that sets already hold from it are left
+out - the file comes back with the rest. If buildings of a detached file are
+put back, the file is attached again for them.
 
 ### Data table
 
