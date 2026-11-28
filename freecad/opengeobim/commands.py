@@ -66,9 +66,10 @@ class SelectMode:
         return {
             "Pixmap": paths.ICON_SELECT,
             "MenuText": "Select",
-            "ToolTip": "Select buildings: drag an area (Shift+drag unselects), click single "
-                       "buildings to select or unselect them; Esc ends. Hold Ctrl while "
-                       "starting the command to select only buildings completely inside the area",
+            "ToolTip": "Select buildings in the top view. Drag from left to right: everything "
+                       "completely inside the rectangle. Drag from right to left: everything "
+                       "the rectangle touches. Shift+drag unselects. Click selects or "
+                       "unselects one building. Esc ends",
         }
 
     def IsActive(self):
@@ -76,16 +77,13 @@ class SelectMode:
         return select_mode.active() or _has_models()
 
     def Activated(self):
-        from PySide import QtCore, QtWidgets
-
         from . import pick_mode, select_mode
         view = _view3d()
         if view is None:
             return
         if pick_mode.active():
             pick_mode.toggle(view)
-        ctrl = bool(QtWidgets.QApplication.keyboardModifiers() & QtCore.Qt.ControlModifier)
-        select_mode.toggle(view, inside_only=ctrl)
+        select_mode.toggle(view)
 
 
 class InvertSelection:
@@ -135,6 +133,45 @@ class Collections:
     def Activated(self):
         from . import collections_dialog
         collections_dialog.show(FreeCAD.ActiveDocument)
+
+
+class ExtractSelection:
+    """Move the selected buildings into a set of their own."""
+
+    def GetResources(self):
+        return {
+            "Pixmap": paths.ICON_EXTRACT,
+            "MenuText": "Extract selection to a set...",
+            "ToolTip": "Move the selected buildings out of their files into a new set. A set "
+                       "may take buildings from several files. This cannot be undone; the "
+                       "source files stay unchanged",
+        }
+
+    def IsActive(self):
+        from . import fc_selection
+        return _has_models() and fc_selection.count(FreeCAD.ActiveDocument) > 0
+
+    def Activated(self):
+        from PySide import QtWidgets
+
+        from . import details, sets, table_dialog
+        doc = FreeCAD.ActiveDocument
+        scope = sets.scope(doc)
+        lines = ["%d from %s" % (count, table_dialog.model_label(root)) for root, count in scope]
+        name, ok = QtWidgets.QInputDialog.getText(
+            FreeCADGui.getMainWindow(), "Extract selection to a set",
+            "%d city objects are selected:\n    %s\n\nThey move out of their files into a new "
+            "set (also those outside the current view).\nThis cannot be undone; the source "
+            "files stay unchanged.\n\nName of the set:"
+            % (sum(count for _, count in scope), "\n    ".join(lines)))
+        if not ok:
+            return
+        try:
+            group = sets.extract_selection(doc, name)
+        except (ValueError, details.DetailsError) as error:
+            FreeCAD.Console.PrintError("openGeoBIM: %s\n" % error)
+            return
+        FreeCAD.Console.PrintMessage("openGeoBIM: set \"%s\" created\n" % group.Label)
 
 
 class LoadDetails:
@@ -359,7 +396,7 @@ SECTIONS = (
                 ("OpenGeoBIM_InvertSelection", InvertSelection),
                 ("OpenGeoBIM_ClearSelection", ClearSelection),
                 ("OpenGeoBIM_Collections", Collections))),
-    ("Transform", ()),
+    ("Transform", (("OpenGeoBIM_ExtractSelection", ExtractSelection),)),
     ("Details", (("OpenGeoBIM_LoadDetails", LoadDetails),)),
     ("Data", (("OpenGeoBIM_DataTable", DataTable),
               ("OpenGeoBIM_ShowVersion", ShowVersion),

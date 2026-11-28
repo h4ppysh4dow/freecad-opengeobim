@@ -50,13 +50,14 @@ The commands are grouped in sections, each a toolbar and a block of the menu:
 | --- | --- |
 | File | Import CityGML (one or several files) |
 | Select | Select (drag an area, click buildings), Invert selection, Clear selection, Collections |
+| Transform | Extract selection to a set |
 | Details | Load details of the selected buildings of an overview |
 | Data | Data table, Show version, Check report |
 | Tools | Import report |
 | Help | Open specification, Help |
 
-Planned sections: *Layers* (layer view, level of information) and *Transform*
-(extract and merge the selection, export parts). Saving and loading documents are FreeCAD's own
+Planned: a *Layers* section (layer view, level of information) and the
+CityGML export of a set in *Transform*. Saving and loading documents are FreeCAD's own
 commands; the CityGML export will join *File*.
 
 ### Selection
@@ -65,16 +66,40 @@ The selection is the central tool: details, and later extracts and exports,
 work on the selected buildings. It spans all models of a document, is shown in
 yellow in an overview and is saved with the document.
 
-- *Select* starts a mode in the top view: **drag** an area to add everything
-  that touches it, **Shift+drag** to remove, **click** a building to select or
-  unselect it, **Esc** to end. Starting the command with Ctrl held selects
-  only buildings that lie completely inside the area.
+- *Select* starts a mode in the top view. **Drag from left to right** to add
+  what lies completely inside the rectangle, **from right to left** to add
+  everything it touches (tested against the bounding box of a building).
+  **Shift+drag** removes, a **click** selects or unselects one building,
+  **Esc** ends. A click on any part of a building means the whole building.
 - *Invert selection* and *Clear selection* do what they say.
 - The data table can make its filter result the selection (*Select listed*,
   *Add listed*, *Remove listed*).
 - *Collections* saves the selection under a name and recalls it later.
 - *Load details* loads the selected buildings; with nothing selected it starts
   a mode in which each click loads one building.
+
+### Sets
+
+*Extract selection to a set* moves the selected buildings out of the imported
+files into a set of their own:
+
+    Raw                           imported files
+      640_5358.gml
+      642_5358.gml
+    Sets
+      Old town                    a set, here with buildings from two files
+        640_5358.gml [Old town]
+        642_5358.gml [Old town]
+
+- Extracting **moves**: the buildings leave the file they were in, nothing is
+  duplicated. Hide *Raw* (eye symbol in the tree) to see a set on its own.
+- A set may take buildings from several files - this is how tiles are merged.
+  Inside the set they stay grouped by file, because details and attributes are
+  read from that file.
+- A set is a model like any other: select in it, load details on demand, list
+  it in the data table, or extract a smaller set from it.
+- Extracting **cannot be undone**. The source files are never changed;
+  importing a file again brings everything back.
 
 ### Data table
 

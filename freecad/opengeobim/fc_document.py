@@ -33,6 +33,9 @@ FINDINGS_PROPERTY = "CheckFindings"
 CHECK_REPORT_PROPERTY = "CheckReport"
 INDEX_PROPERTY = "IndexFile"
 INDEX_STAMP_PROPERTY = "IndexStamp"
+CONTAINER_PROPERTY = "ContainerKind"
+RAW, SETS = "Raw", "Sets"
+MEMBERS_PROPERTY = "MemberIds"
 ROOT_MARKER = "OriginEasting"           # property that identifies a root group
 
 
@@ -47,6 +50,20 @@ def add_properties(obj, props: Iterable[Prop]) -> None:
         add_property(obj, p.kind, p.name, p.group, p.doc, p.value)
 
 
+def container(doc, kind: str):
+    """Top-level group of the document for imported files (``Raw``) or for sets (``Sets``);
+    created on first use."""
+    for obj in doc.Objects:
+        if getattr(obj, CONTAINER_PROPERTY, None) == kind:
+            return obj
+    group = doc.addObject("App::DocumentObjectGroup", kind)
+    group.Label = kind
+    add_property(group, "string", CONTAINER_PROPERTY, "openGeoBIM",
+                 "what this group holds: imported files (Raw) or sets extracted from them (Sets)",
+                 kind)
+    return group
+
+
 def existing_origin(doc) -> Optional[ProjectOrigin]:
     """Origin of an earlier import into ``doc``: all files of a document share one."""
     for obj in doc.Objects:
@@ -56,8 +73,10 @@ def existing_origin(doc) -> Optional[ProjectOrigin]:
 
 
 class ModelBuilder:
-    def __init__(self, doc, label: str, source: str, origin: ProjectOrigin, root=None) -> None:
-        """Builds below a new root group, or below ``root`` of an earlier import."""
+    def __init__(self, doc, label: str, source: str, origin: ProjectOrigin, root=None,
+                 parent=None) -> None:
+        """Builds below a new root group (placed in ``parent``, by default the document's
+        ``Raw`` group), or below ``root`` of an earlier import."""
         self.doc = doc
         self.origin = origin
         self.shape_stats = fc_shapes.ShapeStats()
@@ -67,6 +86,7 @@ class ModelBuilder:
             return
         self.root = doc.addObject("App::DocumentObjectGroup", "CityModel")
         self.root.Label = label
+        (parent if parent is not None else container(doc, RAW)).addObject(self.root)
         add_property(self.root, "string", "SourceFile", GROUP_GEOREF, "imported file", source)
         add_property(self.root, "float", "OriginEasting", GROUP_GEOREF,
                      "project origin in metres: world x = local x + origin", origin.x)

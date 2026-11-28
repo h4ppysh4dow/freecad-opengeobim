@@ -56,6 +56,9 @@ def combine(current: Sequence[str], ids: Iterable[str], mode: str) -> List[str]:
 def select(root, ids: Iterable[str], mode: str = REPLACE) -> List[str]:
     """Change the selection of the model ``root`` and update the highlighting."""
     new = combine(selected(root), ids, mode)
+    own = details.members(root)
+    if own is not None:
+        new = [i for i in new if i in own]    # a model can only select what it contains
     _store(root, new)
     highlight(root)
     return new
@@ -72,7 +75,8 @@ def _store(root, ids: List[str]) -> None:
 def universe(root) -> List[str]:
     """All top-level city objects of the model, in file order."""
     with details.open_index(root) as index:
-        return [f["gml_id"] for f in index.features(top_level_only=True)]
+        rows, _ = details.model_features(root, index, top_level_only=True)
+    return [f["gml_id"] for f in rows]
 
 
 def invert(root) -> List[str]:
@@ -110,7 +114,7 @@ def select_area_in_model(root, bbox: Tuple[float, float, float, float], mode: st
     given in the coordinates of the file. A city object counts if its bounding box touches
     the area, or with ``inside_only`` if it lies completely inside. Returns the hit count."""
     with details.open_index(root) as index:
-        rows = list(index.features(top_level_only=True, bbox=bbox))
+        rows, _ = details.model_features(root, index, top_level_only=True, bbox=bbox)
     if inside_only:
         rows = [r for r in rows if r["xmin"] >= bbox[0] and r["ymin"] >= bbox[1]
                 and r["xmax"] <= bbox[2] and r["ymax"] <= bbox[3]]

@@ -109,23 +109,28 @@ class OverviewBuilder:
         for key in sorted(self.layers):
             layer = self.layers[key]
             mesh = Mesh.Mesh(layer.points)
-            obj = doc.addObject("Mesh::Feature", "Overview_" + key)
-            obj.Label = "%s (%d objects)" % (key, len(layer.ids))
-            obj.Mesh = mesh
-            add_property(obj, "string", "SurfaceType", GROUP_OVERVIEW, "CityGML class", key)
-            add_property(obj, "strings", "FeatureIds", GROUP_OVERVIEW,
-                         "gml:id of the top-level city objects, in facet order", layer.ids)
-            add_property(obj, "App::PropertyIntegerList", MARKER, GROUP_OVERVIEW,
-                         "index of the first facet of each city object", layer.starts)
-            add_property(obj, "bool", "FacetIndexValid", GROUP_OVERVIEW,
-                         "the mesh kept all facets in order, so facets map to city objects",
-                         mesh.CountFacets * 3 == len(layer.points))
-            fc_view.style_overview(obj, key)
-            parent.addObject(obj)
-            objects.append(obj)
+            objects.append(make_layer(doc, parent, key, mesh, layer.ids, layer.starts,
+                                      mesh.CountFacets * 3 == len(layer.points)))
             layer.points = []             # free the collected coordinates early
         self.layers.clear()
         return objects
+
+
+def make_layer(doc, parent, key: str, mesh, ids: List[str], starts: List[int], valid: bool):
+    """One overview mesh object for the surface type ``key`` with its bookkeeping."""
+    obj = doc.addObject("Mesh::Feature", "Overview_" + key)
+    obj.Label = "%s (%d objects)" % (key, len(ids))
+    obj.Mesh = mesh
+    add_property(obj, "string", "SurfaceType", GROUP_OVERVIEW, "CityGML class", key)
+    add_property(obj, "strings", "FeatureIds", GROUP_OVERVIEW,
+                 "gml:id of the top-level city objects, in facet order", ids)
+    add_property(obj, "App::PropertyIntegerList", MARKER, GROUP_OVERVIEW,
+                 "index of the first facet of each city object", starts)
+    add_property(obj, "bool", "FacetIndexValid", GROUP_OVERVIEW,
+                 "the mesh kept all facets in order, so facets map to city objects", valid)
+    fc_view.style_overview(obj, key)
+    parent.addObject(obj)
+    return obj
 
 
 def is_overview(obj) -> bool:
@@ -248,3 +253,33 @@ def highlight_features(obj, feature_ids, color) -> int:
         if facets:
             view.highlightSegments([tuple(color), tuple(view.ShapeColor[:3])])
     return len(facets)
+
+
+def move_features(obj, feature_ids, doc, parent):
+    """Move the given city objects out of the overview mesh ``obj`` into a new overview mesh
+    below ``parent``; returns the new object, or ``None`` if ``obj`` has none of them.
+
+    Nothing is copied: the facets leave ``obj``. The facets keep their order in both meshes.
+    """
+    if not is_overview(obj) or not obj.FacetIndexValid:
+        return None
+    wanted = set(feature_ids)
+    ids, starts = obj.FeatureIds, obj.FacetStarts
+    total = obj.Mesh.CountFacets
+    facets: List[int] = []
+    new_ids: List[str] = []
+    new_starts: List[int] = []
+    for i, gml_id in enumerate(ids):
+        if gml_id in wanted:
+            first = starts[i]
+            end = starts[i + 1] if i + 1 < len(starts) else total
+            new_ids.append(gml_id)
+            new_starts.append(len(facets))
+            facets.extend(range(first, end))
+    if not facets:
+        return None
+    mesh = obj.Mesh.meshFromSegment(facets)           # same order, no segments
+    created = make_layer(doc, parent, obj.SurfaceType, mesh, new_ids, new_starts,
+                         mesh.CountFacets == len(facets))
+    remove_features(obj, new_ids)
+    return created

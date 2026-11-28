@@ -26,6 +26,11 @@ def models(doc) -> List[object]:
     return [o for o in doc.Objects if "OriginEasting" in o.PropertiesList]
 
 
+def model_label(root) -> str:
+    """Label of a model for lists (models of a set carry the set's name in their label)."""
+    return root.Label
+
+
 def flatten(row: Dict[str, Any]) -> Dict[str, Any]:
     """Attribute columns of an index row: thematic attributes by name, generic ones marked."""
     out: Dict[str, Any] = {}
@@ -87,7 +92,7 @@ class DataTableDialog(QtWidgets.QDialog):
 
         self.model_box = QtWidgets.QComboBox()
         for root in models(doc):
-            self.model_box.addItem(root.Label, root.Name)
+            self.model_box.addItem(model_label(root), root.Name)
         self.type_box = QtWidgets.QComboBox()
         self.text_edit = QtWidgets.QLineEdit()
         self.text_edit.setPlaceholderText("text in id, name or attributes")
@@ -180,7 +185,8 @@ class DataTableDialog(QtWidgets.QDialog):
             return
         try:
             for type_name, n in index.types().items():
-                self.type_box.addItem("%s (%d)" % (type_name, n), type_name)
+                self.type_box.addItem(type_name if details.members(root) is not None
+                                      else "%s (%d)" % (type_name, n), type_name)
             src = index.source
             if src["xmin"] is not None:
                 self.area_edit.setPlaceholderText(
@@ -202,8 +208,7 @@ class DataTableDialog(QtWidgets.QDialog):
             self._fail(str(error))
             return
         try:
-            total = index.count_features(**filters)
-            self.rows = list(index.features(limit=MAX_ROWS, **filters))
+            self.rows, total = details.model_features(root, index, limit=MAX_ROWS, **filters)
         finally:
             index.close()
         flat = [flatten(r) for r in self.rows]
@@ -252,7 +257,8 @@ class DataTableDialog(QtWidgets.QDialog):
         """Top-level city objects of everything the filter lists (not only the shown rows)."""
         root = self.root()
         with details.open_index(root) as index:
-            return list(dict.fromkeys(r["top"] for r in index.features(**self.filters())))
+            rows, _ = details.model_features(root, index, **self.filters())
+        return list(dict.fromkeys(r["top"] for r in rows))
 
     def select_listed(self, mode: str) -> None:
         from . import fc_selection

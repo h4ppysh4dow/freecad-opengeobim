@@ -15,7 +15,7 @@ import FreeCAD
 
 from . import fc_overview
 from .citygml.index import Index, build_index, open_if_current
-from .fc_document import INDEX_PROPERTY, INDEX_STAMP_PROPERTY, ModelBuilder
+from .fc_document import INDEX_PROPERTY, INDEX_STAMP_PROPERTY, MEMBERS_PROPERTY, ModelBuilder
 from .scene import Options, PlanStats, plan_group
 
 DETAILS_MARKER = "LoadedDetails"
@@ -54,6 +54,26 @@ def open_index(root) -> Index:
             "The source file %s was moved or changed since the import (or its index was "
             "deleted). Import the file again." % root.SourceFile)
     return index
+
+
+def members(root) -> Optional[set]:
+    """Top-level gml:ids this model contains, or ``None`` if it contains its whole file.
+
+    A model stops being its whole file when buildings are extracted into a set: the set
+    holds exactly the extracted ones, the tile they came from the rest."""
+    if MEMBERS_PROPERTY not in root.PropertiesList:
+        return None
+    return set(getattr(root, MEMBERS_PROPERTY))
+
+
+def model_features(root, index, limit: Optional[int] = None, **filters):
+    """``index.features(**filters)`` restricted to what the model ``root`` contains;
+    returns (rows up to ``limit``, total number)."""
+    own = members(root)
+    if own is None:
+        return list(index.features(limit=limit, **filters)), index.count_features(**filters)
+    rows = [r for r in index.features(**filters) if r["top"] in own]
+    return (rows if limit is None else rows[:limit]), len(rows)
 
 
 def find_object(root, gml_id: str):
@@ -105,7 +125,9 @@ def load_details(root, tops: Iterable[str], options: Optional[Options] = None) -
     if not is_overview_model(root):
         raise DetailsError("This model was imported completely; there is nothing to load.")
     already = set(loaded(root))
-    wanted = [t for t in dict.fromkeys(tops) if t and t not in already]
+    own = members(root)
+    wanted = [t for t in dict.fromkeys(tops)
+              if t and t not in already and (own is None or t in own)]
     if not wanted:
         return []
     index = open_index(root)

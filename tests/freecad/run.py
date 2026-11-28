@@ -243,7 +243,7 @@ class ImportTest(unittest.TestCase):
         meshes = [o for o in self.doc.Objects if fc_overview.is_overview(o)]
         self.assertEqual(sorted(o.SurfaceType for o in meshes),
                          ["GroundSurface", "RoofSurface", "WallSurface"])
-        self.assertEqual(len(self.doc.Objects), 1 + 3)              # root group + three meshes
+        self.assertEqual(len(self.doc.Objects), 1 + 1 + 3)          # Raw, root group, three meshes
         self.assertEqual(report["overview"]["failed_polygons"], 0)
         self.assertEqual(sum(o.Mesh.CountFacets for o in meshes), report["overview"]["triangles"])
         buildings = {"BU_69381AL47_2000-01-01", "BU_69381AL49_2000-01-01",
@@ -530,6 +530,102 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(sel.selected(root), ["B1"])
         self.assertEqual(len(sel.highlighted_objects(root)), 6)
         self.assertEqual(details.top_of(by_gml_id(self.doc, "B2_P1")), "B2")
+
+    def test_extract_selection_moves_buildings_into_a_set(self):
+        from freecad.opengeobim import details, fc_overview, fc_selection as sel, sets
+        from freecad.opengeobim.fc_document import CONTAINER_PROPERTY
+        self.run_import("ogc/historicalSuccession_CityGML_3.0_LOD2_Versioning.gml", overview=True)
+        self.run_import("v1_lod2_xlink_solid.gml", overview=True)
+        lyon, v1 = sel.models(self.doc)
+        raw = lyon.getParentGroup()
+        self.assertEqual((raw.Label, getattr(raw, CONTAINER_PROPERTY)), ("Raw", "Raw"))
+        self.assertEqual(v1.getParentGroup().Name, raw.Name)        # one Raw group for all files
+        a, b, c, d = sel.universe(lyon)
+
+        def facets(root):
+            return {o.SurfaceType: o.Mesh.CountFacets for o in root.Group if fc_overview.is_overview(o)}
+
+        def area(root):
+            return sum(o.Mesh.Area for o in root.Group if fc_overview.is_overview(o))
+        before_facets, before_area = facets(lyon), area(lyon)
+        details.load_details(lyon, [a])                             # a is loaded as CAD objects
+        loaded_shapes = len(details.shapes_by_top(lyon)[a])
+        sel.select(lyon, [a, b])
+        sel.select(v1, ["B2"])
+        self.assertEqual([(r.Label, n) for r, n in sets.scope(self.doc)],
+                         [(lyon.Label, 2), (v1.Label, 1)])
+        with self.assertRaises(ValueError):
+            sets.extract_selection(self.doc, "  ")
+        objects_before = len(self.doc.Objects)
+        group = sets.extract_selection(self.doc, "Old town")
+
+        self.assertEqual((group.Label, group.SetName, group.getParentGroup().Label),
+                         ("Old town", "Old town", "Sets"))
+        set_lyon, set_v1 = group.Group
+        self.assertEqual((set_lyon.Label, set_lyon.SourceFile, set_lyon.IndexFile),
+                         (lyon.Label + " [Old town]", lyon.SourceFile, lyon.IndexFile))
+        self.assertEqual((set_lyon.OriginEasting, set_lyon.CityGMLVersion), (lyon.OriginEasting, "3.0"))
+        # membership: the set has exactly what was selected, the file the rest
+        self.assertEqual((sel.universe(set_lyon), sel.universe(lyon)), ([a, b], [c, d]))
+        self.assertEqual((sel.universe(set_v1), sel.universe(v1)), (["B2"], ["B1"]))
+        self.assertEqual(sel.count(self.doc), 0)
+        # nothing is copied: b's facets moved; a was loaded, so it had none left in the overview
+        moved, left = facets(set_lyon), facets(lyon)
+        for kind, n in before_facets.items():
+            self.assertLess(left[kind], n)
+        self.assertAlmostEqual(area(set_lyon) + area(lyon)
+                               + sum(o.Shape.Area for o in details.shapes_by_top(set_lyon)[a]),
+                               before_area, delta=before_area * 2e-3)
+        for mesh in [o for o in set_lyon.Group if fc_overview.is_overview(o)]:
+            self.assertEqual((list(mesh.FeatureIds), mesh.FacetIndexValid), ([b], True))
+            self.assertEqual(fc_overview.facet_range(mesh, b), (0, mesh.Mesh.CountFacets))
+        for mesh in [o for o in lyon.Group if fc_overview.is_overview(o)]:
+            self.assertEqual(sorted(mesh.FeatureIds), sorted([c, d]))
+        # the loaded building moved as it is, with its details bookkeeping
+        self.assertEqual((details.loaded(set_lyon), details.loaded(lyon)), ([a], []))
+        self.assertEqual(len(details.shapes_by_top(set_lyon)[a]), loaded_shapes)
+        self.assertEqual(details.top_of(by_gml_id(self.doc, a)), a)
+        self.assertEqual(len(self.doc.Objects), objects_before + 2 + 2 + 3 + 1 + 1)
+        #   Sets + set group, two models, three meshes (lyon), one mesh (v1 roof), Details group
+        # the set works like any model: details on demand, area selection, table rows
+        self.assertEqual(details.load_details(set_lyon, [b])[0].GmlId, b)
+        self.assertEqual(details.load_details(set_lyon, [c]), [])   # c is not in the set
+        self.assertEqual(details.load_details(lyon, [a]), [])       # a is no longer in the file
+        everything = (-1e12, -1e12, 1e12, 1e12)
+        self.assertEqual(sel.select_area(self.doc, everything), 6)
+        self.assertEqual((sel.selected(set_lyon), sel.selected(lyon), sel.selected(set_v1), sel.selected(v1)),
+                         ([a, b], [c, d], ["B2"], ["B1"]))
+        sel.select(lyon, [a, c], sel.REPLACE)                       # a model selects only its own
+        self.assertEqual(sel.selected(lyon), [c])
+        with details.open_index(set_lyon) as index:
+            rows, total = details.model_features(set_lyon, index, top_level_only=True)
+            self.assertEqual(([r["gml_id"] for r in rows], total), ([a, b], 2))
+            rows, total = details.model_features(set_lyon, index, limit=1)
+            self.assertEqual((len(rows), total), (1, 4))            # two buildings, one part each
+        # a second set can be taken from a set
+        sel.clear(self.doc)
+        sel.select(set_lyon, [b])
+        second = sets.extract_selection(self.doc, "Second")
+        self.assertEqual((sel.universe(second.Group[0]), sel.universe(set_lyon)), ([b], [a]))
+        self.assertEqual([g.Label for g in sets.set_groups(self.doc)], ["Old town", "Second"])
+        self.assertEqual(second.Group[0].Label, lyon.Label + " [Second]")
+        sel.clear(self.doc)
+        with self.assertRaises(ValueError):
+            sets.extract_selection(self.doc, "Empty")
+
+    def test_extract_from_a_full_import_moves_the_cad_objects(self):
+        from freecad.opengeobim import details, fc_selection as sel, sets
+        self.run_import("v3_versions_interior.gml")
+        root = self.root()
+        sel.select(root, ["B_A"])
+        group = sets.extract_selection(self.doc, "Variant A")
+        (target,) = group.Group
+        self.assertEqual([o.GmlId for o in target.Group if "GmlId" in o.PropertiesList], ["B_A"])
+        self.assertEqual(by_gml_id(self.doc, "B_A_r0").getParentGroup().GmlId, "B_A_st0")
+        self.assertEqual(details.top_of(by_gml_id(self.doc, "B_A_r0")), "B_A")
+        self.assertEqual((sel.universe(target), sel.universe(root)), (["B_A"], ["B_E"]))
+        self.assertIn("B_E", [o.GmlId for o in root.Group if "GmlId" in o.PropertiesList])
+        self.assertEqual(details.find_object(root, "B_A"), None)
 
     def test_details_report_a_changed_source_in_plain_words(self):
         import shutil
