@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""Appearance of imported objects (only with a running GUI)."""
+from __future__ import annotations
+
+import FreeCAD
+
+from .scene import ShapeNode
+
+# semantic type -> ((r, g, b), transparency in percent)
+STYLE = {
+    "RoofSurface": ((0.80, 0.25, 0.20), 0),
+    "WallSurface": ((0.85, 0.85, 0.80), 0),
+    "GroundSurface": ((0.45, 0.40, 0.35), 0),
+    "OuterFloorSurface": ((0.60, 0.55, 0.45), 0),
+    "OuterCeilingSurface": ((0.70, 0.70, 0.60), 0),
+    "FloorSurface": ((0.65, 0.55, 0.40), 0),
+    "CeilingSurface": ((0.90, 0.90, 0.85), 0),
+    "InteriorWallSurface": ((0.95, 0.93, 0.85), 0),
+    "ClosureSurface": ((0.60, 0.60, 0.60), 80),
+    "WindowSurface": ((0.40, 0.65, 0.90), 60),
+    "DoorSurface": ((0.55, 0.35, 0.20), 0),
+}
+DEFAULT_SURFACE = ((0.70, 0.70, 0.70), 0)
+DEFAULT_GEOMETRY = ((0.75, 0.75, 0.70), 0)
+
+
+def style(obj, node: ShapeNode) -> None:
+    if not FreeCAD.GuiUp:
+        return
+    view = obj.ViewObject
+    if view is None:
+        return
+    color, transparency = STYLE.get(
+        node.semantic_type, DEFAULT_SURFACE if node.role == "surface" else DEFAULT_GEOMETRY)
+    view.ShapeColor = color
+    view.Transparency = transparency

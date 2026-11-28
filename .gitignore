@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+# FreeCAD AppImage for the local test image (about 1 GB, fetched separately)
+docker/freecad/*.AppImage
+tests/out/

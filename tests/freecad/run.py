@@ -1,0 +1,182 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""Integration tests inside FreeCAD:  freecadcmd tests/freecad/run.py
+
+The add-on must be installed (or linked) in FreeCAD's Mod directory, exactly as
+a user has it. ``tools/test.sh freecad`` does this in a container.
+"""
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+import FreeCAD
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FIXTURES = os.path.join(os.path.dirname(HERE), "fixtures", "citygml")
+MM2_PER_M2 = 1e6
+
+
+def fixture(name):
+    return os.path.join(FIXTURES, name)
+
+
+def by_gml_id(doc, gml_id):
+    found = [o for o in doc.Objects if getattr(o, "GmlId", None) == gml_id]
+    assert len(found) == 1, "%s: %d objects" % (gml_id, len(found))
+    return found[0]
+
+
+class ImportTest(unittest.TestCase):
+    def setUp(self):
+        from freecad.opengeobim import importer, scene
+        self.importer, self.scene = importer, scene
+        self.doc = FreeCAD.newDocument("T")
+
+    def tearDown(self):
+        FreeCAD.closeDocument(self.doc.Name)
+
+    def run_import(self, name, **options):
+        return self.importer.import_citygml(fixture(name), self.doc, self.scene.Options(**options))
+
+    def root(self):
+        (root,) = [o for o in self.doc.Objects if "OriginEasting" in o.PropertiesList]
+        return root
+
+    def test_file_type_is_registered(self):
+        self.assertEqual(FreeCAD.getImportType("gml"), ["freecad.opengeobim.importer"])
+
+    def test_v1_tree_shapes_and_typed_properties(self):
+        report = self.run_import("v1_lod2_xlink_solid.gml")
+        root = self.root()
+        self.assertEqual((root.CityGMLVersion, root.OriginEasting, root.OriginNorthing),
+                         ("1.0", 642000.0, 5357000.0))
+        self.assertEqual([o.GmlId for o in root.Group], ["B1", "B2"])
+        b1 = by_gml_id(self.doc, "B1")
+        self.assertEqual(b1.TypeId, "App::DocumentObjectGroup")
+        self.assertEqual(b1.Label, "Building B1")
+        self.assertIsInstance(b1.MeasuredHeight, float)
+        self.assertIsInstance(b1.StoreysAboveGround, int)
+        self.assertEqual(b1.getGroupOfProperty("MeasuredHeight"), "CityGML attributes")
+        self.assertIn("ReadOnly", b1.getEditorMode("MeasuredHeight"))
+        self.assertEqual(len(b1.Group), 6)
+        for surface in b1.Group:
+            self.assertEqual(surface.TypeId, "Part::Feature")
+            self.assertTrue(surface.Shape.isValid())
+            self.assertEqual(len(surface.Shape.Faces), 1)
+            self.assertAlmostEqual(surface.Shape.Area / MM2_PER_M2, surface.ComputedArea, places=6)
+            box = surface.Shape.BoundBox                    # local millimetres, not UTM
+            self.assertLess(max(abs(box.XMax), abs(box.YMax)), 1e6)
+        part = by_gml_id(self.doc, "B2_P1")
+        self.assertEqual(part.getParentGroup().GmlId, "B2")
+        self.assertEqual(report["shapes"]["faces_failed"], 0)
+        self.assertEqual(json.loads(root.ImportReport)["city_objects"], 2)
+
+    def test_world_coordinates_are_recoverable(self):
+        self.run_import("v1_lod2_xlink_solid.gml")
+        root = self.root()
+        ground = by_gml_id(self.doc, "B1_G")
+        box = ground.Shape.BoundBox
+        self.assertAlmostEqual(box.XMin / 1000.0 + root.OriginEasting, 642500.0, places=6)
+        self.assertAlmostEqual(box.YMin / 1000.0 + root.OriginNorthing, 5357000.0, places=6)
+        self.assertAlmostEqual(box.ZMin / 1000.0 + root.OriginHeight, 480.0, places=6)
+
+    def test_solids_option_reports_an_open_solid_honestly(self):
+        # The south wall of B1 has a window hole, so its six faces do not close.
+        report = self.run_import("v1_lod2_xlink_solid.gml", solids=True)
+        (solid,) = [o for o in self.doc.Objects if getattr(o, "GeometryProperty", "") == "lod2Solid"]
+        self.assertFalse(solid.ClosedSolid)
+        self.assertEqual(solid.ComputedVolume, 0.0)
+        self.assertEqual(len(solid.Shape.Faces), 6)
+        self.assertFalse(solid.Visibility)                      # repeats the thematic surfaces
+        self.assertEqual((report["shapes"]["solids_closed"], report["shapes"]["solids_open"]), (0, 1))
+
+    def test_closed_solid_has_the_volume_of_the_box(self):
+        self.run_import("v3_versions_interior.gml")
+        solid = [o for o in by_gml_id(self.doc, "B_E").Group
+                 if getattr(o, "GeometryProperty", "") == "lod2Solid"][0]
+        self.assertTrue(solid.ClosedSolid and solid.Visibility)
+        self.assertEqual(solid.Shape.ShapeType, "Solid")
+        self.assertAlmostEqual(solid.ComputedVolume, 10.0 * 8.0 * 6.0, places=6)
+
+    def test_merge_surfaces_option(self):
+        self.run_import("v1_lod2_xlink_solid.gml", merge_surfaces=True)
+        b1 = by_gml_id(self.doc, "B1")
+        walls = [o for o in b1.Group if o.SurfaceType == "WallSurface"]
+        self.assertEqual(len(b1.Group), 3)
+        self.assertEqual(len(walls[0].Shape.Faces), 4)
+        self.assertEqual(len(walls[0].SurfaceIds), 4)
+
+    def test_v2_opening_room_and_hole(self):
+        report = self.run_import("v2_lod3_opening_room.gml")
+        window = by_gml_id(self.doc, "B3_WIN")
+        self.assertEqual(window.ParentSurface, "B3_S")
+        wall = by_gml_id(self.doc, "B3_S")
+        self.assertEqual(len(wall.Shape.Faces[0].Wires), 2)     # the wall has a hole for the window
+        self.assertAlmostEqual(wall.Shape.Area / MM2_PER_M2, wall.ComputedArea, places=6)
+        room = by_gml_id(self.doc, "B3_R1")
+        self.assertEqual(room.getParentGroup().GmlId, "B3")
+        self.assertEqual(report["citygml_version"], "2.0")
+
+    def test_v3_versions_link_their_members(self):
+        report = self.run_import("v3_versions_interior.gml")
+        self.assertEqual((report["versions"], report["citygml_version"]), (2, "3.0"))
+        versions = {o.GmlId: o for o in self.doc.Objects if "Members" in o.PropertiesList}
+        self.assertEqual(sorted(versions), ["V_A", "V_E"])
+        self.assertEqual([m.GmlId for m in versions["V_A"].Members], ["B_A"])
+        self.assertEqual(versions["V_A"].MissingMembers, [])
+        self.assertEqual(versions["V_E"].Tags, ["E"])
+        storey = by_gml_id(self.doc, "B_A_st0")
+        self.assertEqual([o.GmlId for o in storey.Group], ["B_A_r0", "B_A_r1"])
+        unit = by_gml_id(self.doc, "B_A_unit1")
+        self.assertEqual(unit.Rel_BuildingRoom, ["B_A_r0", "B_A_r1"])
+
+    def test_ogc_examples(self):
+        report = self.run_import("ogc/BuildingUnits_Storeys_xlink.gml")
+        self.assertEqual(report["shapes"]["faces_failed"], 0)
+        self.assertEqual(report["plan"]["features"]["BuildingRoom"], 3)
+        report = self.run_import("ogc/historicalSuccession_CityGML_3.0_LOD2_Versioning.gml", solids=True)
+        shapes = report["shapes"]
+        self.assertEqual(shapes["faces_failed"], 0)
+        self.assertGreater(shapes["faces_fitted"], 0)           # real, slightly non-planar data
+        print("OGC-LYON", shapes)
+        self.assertEqual(report["version_transitions"], 1)
+        transition = [o for o in self.doc.Objects if "TransitionType" in o.PropertiesList][0]
+        self.assertEqual(transition.TransitionType, "historicalSuccession")
+        self.assertEqual((transition.From.Tags, transition.To.Tags), (["v1.0"], ["v2.0"]))
+        self.assertTrue(report["warnings"])                     # second file, far from the origin
+
+    def test_second_import_shares_the_origin(self):
+        self.run_import("v1_lod2_xlink_solid.gml")
+        self.run_import("v2_lod3_opening_room.gml")
+        roots = [o for o in self.doc.Objects if "OriginEasting" in o.PropertiesList]
+        self.assertEqual(len(roots), 2)
+        self.assertEqual(len({(r.OriginEasting, r.OriginNorthing, r.OriginHeight) for r in roots}), 1)
+
+    def test_saved_file_reopens_with_semantics(self):
+        self.run_import("v3_versions_interior.gml")
+        path = os.path.join(tempfile.mkdtemp(), "roundtrip.FCStd")
+        self.doc.saveAs(path)
+        FreeCAD.closeDocument(self.doc.Name)
+        self.doc = FreeCAD.openDocument(path)
+        building = by_gml_id(self.doc, "B_A")
+        self.assertEqual(building.FeatureType, "bldg:Building")
+        self.assertIsInstance(building.StoreysAboveGround, int)
+        version = by_gml_id(self.doc, "V_A")
+        self.assertEqual([m.GmlId for m in version.Members], ["B_A"])
+        self.assertTrue(by_gml_id(self.doc, "B_A_ws").Shape.isValid())
+
+    def test_open_and_insert_entry_points(self):
+        doc = self.importer.open(fixture("v1_lod2_xlink_solid.gml"))
+        try:
+            self.assertEqual(doc.Label, "v1_lod2_xlink_solid")
+            self.importer.insert(fixture("v2_lod3_opening_room.gml"), doc.Name)
+            self.assertEqual(len([o for o in doc.Objects if "OriginEasting" in o.PropertiesList]), 2)
+        finally:
+            FreeCAD.closeDocument(doc.Name)
+
+
+suite = unittest.defaultTestLoader.loadTestsFromTestCase(ImportTest)
+result = unittest.TextTestRunner(stream=sys.stdout, verbosity=1).run(suite)
+sys.stdout.flush()
+os._exit(0 if result.wasSuccessful() else 1)

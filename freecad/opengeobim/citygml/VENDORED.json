@@ -1,0 +1,11 @@
+{
+  "source": "https://github.com/h4ppysh4dow/openGeoBIM",
+  "path": "src/citygml",
+  "commit": "220d22234e96948bc24294b679d384af45aa9578",
+  "sha256": {
+    "__init__.py": "6543f058183056a9ad5369957ed664fda93af9aa9e4446457c4f9396ff3ec117",
+    "model.py": "f23f90fb0d747a6bd3fb702dfc4c0c0bcd9884bf21b5dcf58db428c56a2f7b83",
+    "geometry.py": "89b0b6e014180d2fe390ed4ef41a45ab37a0cd4f3dabd99e712ce1f1892ae782",
+    "reader.py": "c7b200baf7e9b4942d0a89963e8ed48a8471544ebf56e189d14bbf6d2ef90d9c"
+  }
+}

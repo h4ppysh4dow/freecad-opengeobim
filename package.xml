@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
+<package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
+  <name>openGeoBIM</name>
+  <description>Import CityGML 1.0, 2.0 and 3.0 city models with their semantics: thematic surfaces, attributes, storeys, rooms, building units and versions.</description>
+  <version>0.1.0</version>
+  <date>2026-11-28</date>
+  <maintainer email="h4ppysh4dow@users.noreply.github.com">h4ppysh4dow</maintainer>
+  <license file="LICENSE">LGPL-2.1-or-later</license>
+  <url type="repository" branch="main">https://github.com/h4ppysh4dow/freecad-opengeobim</url>
+  <url type="bugtracker">https://github.com/h4ppysh4dow/freecad-opengeobim/issues</url>
+  <url type="readme">https://github.com/h4ppysh4dow/freecad-opengeobim/blob/main/README.md</url>
+  <icon>freecad/opengeobim/resources/icons/opengeobim.svg</icon>
+  <tag>citygml</tag>
+  <tag>gis</tag>
+  <tag>import</tag>
+  <tag>city model</tag>
+  <freecadmin>1.1.0</freecadmin>
+  <pythonmin>3.9</pythonmin>
+  <content>
+    <workbench>
+      <classname>OpenGeoBIMWorkbench</classname>
+      <subdirectory>./</subdirectory>
+      <depend type="internal">part</depend>
+    </workbench>
+  </content>
+</package>
