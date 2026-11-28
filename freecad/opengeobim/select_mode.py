@@ -18,7 +18,7 @@ import FreeCAD
 import FreeCADGui
 from PySide import QtCore, QtWidgets
 
-from . import fc_overview, fc_selection
+from . import details, fc_overview, fc_selection
 from .links import model_root
 
 CLICK_PIXELS = 4                      # a shorter drag is a click
@@ -134,7 +134,7 @@ class AreaSelector:
             gml_id = fc_overview.feature_at_point(obj, (hit["x"], hit["y"], hit["z"]),
                                                   tuple(self.view.getViewDirection()))
         else:
-            gml_id = _top_of_detail(obj)
+            gml_id = details.top_of(obj)
         if gml_id is None:
             return None
         fc_selection.select(root, [gml_id], fc_selection.TOGGLE)
@@ -166,21 +166,6 @@ class AreaSelector:
             self._say("select mode ended")
         if _active is self:
             _active = None
-
-
-def _top_of_detail(obj) -> Optional[str]:
-    """gml:id of the top-level city object a loaded detail object belongs to."""
-    from .details import DETAILS_MARKER
-    current, top = obj, None
-    while current is not None:
-        if "FeatureType" in current.PropertiesList:
-            top = current.GmlId
-        parent = current.getParentGroup()
-        if parent is None or DETAILS_MARKER in parent.PropertiesList \
-                or "OriginEasting" in parent.PropertiesList:
-            return top
-        current = parent
-    return top
 
 
 def active() -> bool:

@@ -485,6 +485,52 @@ class ImportTest(unittest.TestCase):
         self.assertTrue(all(o.Mesh.countSegments() == 0 for o in meshes))
         self.assertEqual(sel.selected(root), [])
 
+    def test_loaded_details_are_part_of_the_selection(self):
+        # Everything in a selected area is selected - buildings still in the overview and
+        # buildings already loaded as CAD objects alike.
+        from freecad.opengeobim import details, fc_overview, fc_selection as sel
+        self.run_import("ogc/historicalSuccession_CityGML_3.0_LOD2_Versioning.gml", overview=True)
+        root = self.root()
+        loaded_id = "BU_69381AL50_2015-01-01"
+        details.load_details(root, [loaded_id])
+        self.assertEqual(sel.highlighted_objects(root), [])
+        with details.open_index(root) as index:
+            box = index.source
+        everything = (box["xmin"] - 1, box["ymin"] - 1, box["xmax"] + 1, box["ymax"] + 1) \
+            if box["xmin"] is not None else (-1e12, -1e12, 1e12, 1e12)
+        self.assertEqual(sel.select_area(self.doc, everything), 4)
+        self.assertIn(loaded_id, sel.selected(root))
+        self.assertEqual(len(sel.selected(root)), 4)
+        shapes = details.shapes_by_top(root)
+        self.assertEqual(list(shapes), [loaded_id])
+        self.assertEqual(len(shapes[loaded_id]), 17)            # 6 roofs, 10 walls, 1 ground
+        self.assertEqual(sel.highlighted_objects(root), sorted(o.Name for o in shapes[loaded_id]))
+        # a click on any part of a loaded building means that building
+        part = by_gml_id(self.doc, "BU_69381AL50_1")
+        self.assertEqual(details.top_of(part), loaded_id)
+        self.assertEqual(details.top_of(part.Group[0]), loaded_id)
+        self.assertEqual(details.top_of(by_gml_id(self.doc, loaded_id)), loaded_id)
+        self.assertIsNone(details.top_of(root))
+        sel.select(root, [loaded_id], sel.TOGGLE)
+        self.assertEqual(sel.highlighted_objects(root), [])
+        # a building that is selected first and loaded afterwards stays selected and marked
+        other = "BU_69381AL47_2000-01-01"
+        self.assertIn(other, sel.selected(root))
+        details.load_details(root, [other])
+        self.assertIn(other, sel.selected(root))
+        self.assertTrue(sel.highlighted_objects(root))
+        sel.invert(root)
+        self.assertEqual(sel.selected(root), [loaded_id])
+
+    def test_full_import_objects_are_selectable_too(self):
+        from freecad.opengeobim import details, fc_selection as sel
+        self.run_import("v1_lod2_xlink_solid.gml")
+        root = self.root()
+        self.assertEqual(sel.select_area(self.doc, (642499.0, 5356999.0, 642511.0, 5357009.0)), 1)
+        self.assertEqual(sel.selected(root), ["B1"])
+        self.assertEqual(len(sel.highlighted_objects(root)), 6)
+        self.assertEqual(details.top_of(by_gml_id(self.doc, "B2_P1")), "B2")
+
     def test_details_report_a_changed_source_in_plain_words(self):
         import shutil
         from freecad.opengeobim import details

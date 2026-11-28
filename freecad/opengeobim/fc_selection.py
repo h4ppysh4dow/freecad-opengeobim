@@ -16,7 +16,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 import FreeCAD
 
-from . import details, fc_overview
+from . import details, fc_overview, fc_view
 from .fc_document import add_property
 
 SELECTION_PROPERTY = "SelectedIds"
@@ -81,11 +81,25 @@ def invert(root) -> List[str]:
 
 
 def highlight(root) -> None:
-    """Show the selection in the overview meshes of ``root`` (a no-op without GUI)."""
+    """Show the selection of ``root``: in the overview meshes and on loaded CAD objects.
+
+    Everything that is selected is marked, whether a building is still part of the
+    overview or was loaded with details (colours need the GUI; the selection itself
+    does not)."""
     chosen = set(selected(root))
     for obj in root.Group:
         if fc_overview.is_overview(obj):
             fc_overview.highlight_features(obj, chosen, HIGHLIGHT)
+    for top, shapes in details.shapes_by_top(root).items():
+        for obj in shapes:
+            fc_view.tint(obj, HIGHLIGHT if top in chosen else None)
+
+
+def highlighted_objects(root) -> List[str]:
+    """Names of the loaded shape objects that belong to selected city objects."""
+    chosen = set(selected(root))
+    return sorted(obj.Name for top, shapes in details.shapes_by_top(root).items()
+                  if top in chosen for obj in shapes)
 
 
 # ---------------------------------------------------------------- whole document

@@ -51,3 +51,20 @@ def style_overview(obj, semantic_type: str) -> None:
     view.Transparency = transparency
     view.DisplayMode = "Shaded"
     view.Lighting = "Two side"              # polygon orientation varies in real data
+
+
+def base_color(obj):
+    """Colour of an imported shape object by its CityGML class, as at import."""
+    props = obj.PropertiesList
+    if "SurfaceType" in props:
+        return STYLE.get(obj.SurfaceType.rpartition(":")[2], DEFAULT_SURFACE)[0]
+    return DEFAULT_GEOMETRY[0]
+
+
+def tint(obj, color=None) -> None:
+    """Draw a shape object in ``color``, or in its own colour again if ``color`` is None."""
+    if not FreeCAD.GuiUp or obj.ViewObject is None:
+        return
+    shade = tuple(color) if color is not None else base_color(obj)
+    obj.ViewObject.ShapeColor = shade
+    obj.ViewObject.LineColor = tuple(c * EDGE_SHADE for c in shade)

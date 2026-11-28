@@ -150,7 +150,45 @@ def load_details(root, tops: Iterable[str], options: Optional[Options] = None) -
         if fc_overview.is_overview(obj):
             fc_overview.remove_features(obj, complete)
     root.Document.recompute()
+    from . import fc_selection            # late: fc_selection builds on this module
+    fc_selection.highlight(root)          # loaded buildings that are selected stay marked
     return created
+
+
+def top_of(obj) -> Optional[str]:
+    """gml:id of the top-level city object that a loaded object (a feature group, one of
+    its surfaces, a room ...) belongs to; ``None`` for objects outside a model."""
+    current, top = obj, None
+    while current is not None:
+        if "FeatureType" in current.PropertiesList:
+            top = current.GmlId
+        parent = current.getParentGroup()
+        if parent is None:
+            return None
+        if DETAILS_MARKER in parent.PropertiesList or "OriginEasting" in parent.PropertiesList:
+            return top
+        current = parent
+    return top
+
+
+def shapes_by_top(root) -> Dict[str, List[object]]:
+    """Top-level gml:id -> all shape objects of that city object among the loaded CAD
+    objects of ``root`` (details of an overview, or everything of a full import)."""
+    out: Dict[str, List[object]] = {}
+
+    def walk(obj, top: Optional[str]) -> None:
+        if "FeatureType" in obj.PropertiesList and top is None:
+            top = obj.GmlId
+        if obj.isDerivedFrom("Part::Feature") and top is not None:
+            out.setdefault(top, []).append(obj)
+        for child in getattr(obj, "Group", ()):
+            walk(child, top)
+
+    group = details_group(root, create=False)
+    for obj in (group.Group if group is not None else root.Group):
+        if not fc_overview.is_overview(obj) and DETAILS_MARKER not in obj.PropertiesList:
+            walk(obj, None)
+    return out
 
 
 def picked_features(selection, direction) -> Dict[str, List[str]]:
