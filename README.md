@@ -37,9 +37,26 @@ them city models: the semantics.
 
 The add-on itself does not connect to anything. *Open specification* hands an
 address on `docs.ogc.org` (CityGML 3.0) or `portal.ogc.org` (1.0, 2.0) to your
-web browser, and only when you click it.
+web browser, and *Help* the address of this repository on `github.com` - only
+when you click them.
 
 Saved documents open without the add-on: only standard FreeCAD objects are used.
+
+## The workbench
+
+The commands are grouped in sections, each a toolbar and a block of the menu:
+
+| Section | Commands |
+| --- | --- |
+| File | Import CityGML (one or several files) |
+| Details | Load details of buildings picked in an overview |
+| Data | Show version, Check report |
+| Tools | Import report |
+| Help | Open specification, Help |
+
+Planned sections: *Layers* (layer view, level of information) and *Transform*
+(merge tiles, export parts). Saving and loading documents are FreeCAD's own
+commands; the CityGML export will join *File*.
 
 ## Coordinates
 

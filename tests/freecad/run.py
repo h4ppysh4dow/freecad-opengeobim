@@ -426,6 +426,17 @@ class ImportTest(unittest.TestCase):
         self.assertAlmostEqual(walls.Mesh.Area / MM2_PER_M2, 2 * 60 + 2 * 48 - 3, places=6)
         self.assertFalse([o for o in self.doc.Objects if "GeometryProperty" in o.PropertiesList])
 
+    def test_import_report_text_names_what_was_built_and_skipped(self):
+        from freecad.opengeobim import reports
+        self.run_import("v1_lod2_xlink_solid.gml", solids=True)
+        self.run_import("ogc/historicalSuccession_CityGML_3.0_LOD2_Versioning.gml", overview=True)
+        text = reports.document_text(self.doc)
+        for expected in ("v1_lod2_xlink_solid.gml", "CityGML 1.0", "Building: 2", "WallSurface: 4",
+                         "Solids: 0 closed, 1 not closed", "not imported: app:Appearance (1)",
+                         "Solid is not closed: 1", "CityGML 3.0", "Shown as overview:",
+                         "Polygon is not planar: 4", "Versions: 2, transitions: 1"):
+            self.assertIn(expected, text)
+
     def test_surface_objects_preference(self):
         params = FreeCAD.ParamGet(self.importer.PARAMETERS)
         small = fixture("v1_lod2_xlink_solid.gml")

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Import report</title>
+  <path d="M14 6 H40 L52 18 V58 H14 Z" fill="#f4f2e6" stroke="#3a3a3a" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M40 6 V18 H52" fill="#d9d8cc" stroke="#3a3a3a" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M21 28 H45 M21 36 H45 M21 44 H38" stroke="#7a7a7a" stroke-width="3" stroke-linecap="round"/>
+  <path d="M21 52 H30" stroke="#cc4033" stroke-width="3" stroke-linecap="round"/>
+</svg>

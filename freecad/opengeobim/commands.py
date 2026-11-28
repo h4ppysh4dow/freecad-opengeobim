@@ -3,7 +3,8 @@
 import FreeCAD
 import FreeCADGui
 
-from .paths import ICON, ICON_CHECK, ICON_DETAILS, ICON_SPEC, ICON_VERSION
+from .paths import (
+    HELP_URL, ICON, ICON_CHECK, ICON_DETAILS, ICON_HELP, ICON_REPORT, ICON_SPEC, ICON_VERSION)
 
 
 class ImportCityGML:
@@ -174,16 +175,70 @@ class OpenSpecification:
         QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
 
 
-COMMANDS = (
-    ("OpenGeoBIM_ImportCityGML", ImportCityGML),
-    ("OpenGeoBIM_LoadDetails", LoadDetails),
-    ("OpenGeoBIM_ShowVersion", ShowVersion),
-    ("OpenGeoBIM_CheckReport", CheckReport),
-    ("OpenGeoBIM_OpenSpecification", OpenSpecification),
+class ImportReport:
+    """What the imports of this document read, built and skipped."""
+
+    def GetResources(self):
+        return {
+            "Pixmap": ICON_REPORT,
+            "MenuText": "Import report...",
+            "ToolTip": "Show what was read, built and not imported for each CityGML file "
+                       "of this document",
+        }
+
+    def IsActive(self):
+        doc = FreeCAD.ActiveDocument
+        return doc is not None and any("ImportReport" in o.PropertiesList for o in doc.Objects)
+
+    def Activated(self):
+        from . import report_dialog
+        report_dialog.show(FreeCAD.ActiveDocument)
+
+
+class Help:
+    """Open the documentation in the web browser."""
+
+    def GetResources(self):
+        return {
+            "Pixmap": ICON_HELP,
+            "MenuText": "Help",
+            "ToolTip": "Open the openGeoBIM documentation (github.com) in the web browser",
+        }
+
+    def IsActive(self):
+        return True
+
+    def Activated(self):
+        from PySide import QtCore, QtGui
+        FreeCAD.Console.PrintMessage("openGeoBIM: opening %s\n" % HELP_URL)
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl(HELP_URL))
+
+
+# The workbench is organised in sections. Each section is a toolbar of its own and a block
+# of the menu. Sections without commands are planned and appear once they have content:
+#   Layers    - layer view toggles, level of information
+#   Transform - merge tiles, export parts
+# Saving and loading documents are FreeCAD's own commands (File menu, standard toolbar);
+# the CityGML export will join the File section.
+SECTIONS = (
+    ("File", (("OpenGeoBIM_ImportCityGML", ImportCityGML),)),
+    ("Layers", ()),
+    ("Transform", ()),
+    ("Details", (("OpenGeoBIM_LoadDetails", LoadDetails),)),
+    ("Data", (("OpenGeoBIM_ShowVersion", ShowVersion),
+              ("OpenGeoBIM_CheckReport", CheckReport))),
+    ("Tools", (("OpenGeoBIM_ImportReport", ImportReport),)),
+    ("Help", (("OpenGeoBIM_OpenSpecification", OpenSpecification),
+              ("OpenGeoBIM_Help", Help))),
 )
 
 
 def register():
-    for name, command in COMMANDS:
-        FreeCADGui.addCommand(name, command())
-    return [name for name, _ in COMMANDS]
+    """Register all commands; returns [(section title, [command names])] without empty sections."""
+    sections = []
+    for title, commands in SECTIONS:
+        for name, command in commands:
+            FreeCADGui.addCommand(name, command())
+        if commands:
+            sections.append((title, [name for name, _ in commands]))
+    return sections
