@@ -28,6 +28,9 @@ PROPERTY_TYPE = {
 }
 GROUP_GEOREF = "Georeference"
 GROUP_VERSION = "Versioning"
+GROUP_CHECKS = "Checks"
+FINDINGS_PROPERTY = "CheckFindings"
+CHECK_REPORT_PROPERTY = "CheckReport"
 ROOT_MARKER = "OriginEasting"           # property that identifies a root group
 
 
@@ -68,16 +71,33 @@ class ModelBuilder:
 
     # ------------------------------------------------------------ features
 
-    def add(self, node: FeatureNode, parent=None) -> None:
+    def add(self, node: FeatureNode, parent=None,
+            findings: Optional[Dict[str, List[str]]] = None) -> None:
+        """Create ``node`` and its subtree; ``findings`` maps feature ids to check messages."""
         group = self.doc.addObject("App::DocumentObjectGroup", node.name)
         group.Label = node.label
         add_properties(group, node.props)
+        if findings and node.feature_id in findings:
+            add_property(group, "strings", FINDINGS_PROPERTY, GROUP_CHECKS,
+                         "what the checks found on this feature", findings[node.feature_id])
         (parent or self.root).addObject(group)
         self.objects[node.feature_id] = group.Name
         for shape_node in node.shapes:
             self._add_shape(shape_node, group)
         for child in node.children:
-            self.add(child, group)
+            self.add(child, group, findings)
+
+    def add_findings(self, feature_id: str, messages: List[str]) -> None:
+        """Attach findings that are only known after the whole file was read."""
+        name = self.objects.get(feature_id)
+        obj = self.doc.getObject(name) if name else None
+        if obj is None:
+            return
+        if FINDINGS_PROPERTY in obj.PropertiesList:
+            setattr(obj, FINDINGS_PROPERTY, list(getattr(obj, FINDINGS_PROPERTY)) + messages)
+        else:
+            add_property(obj, "strings", FINDINGS_PROPERTY, GROUP_CHECKS,
+                         "what the checks found on this feature", messages)
 
     def _add_shape(self, node: ShapeNode, group) -> None:
         shape, volume = fc_shapes.make_shape(node, self.shape_stats)
@@ -161,6 +181,11 @@ class ModelBuilder:
             else:
                 found.append(obj)
         return found, missing
+
+    def set_check_report(self, report: dict) -> None:
+        add_property(self.root, "string", CHECK_REPORT_PROPERTY, GROUP_CHECKS,
+                     "findings of the checks (JSON)",
+                     json.dumps(report, ensure_ascii=False))
 
     def set_report(self, report: dict) -> None:
         add_property(self.root, "string", "ImportReport", GROUP_CORE,

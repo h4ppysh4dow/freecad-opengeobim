@@ -127,6 +127,7 @@ def test_ogc_examples_plan_completely():
                                origin=ProjectOrigin(0.0, 0.0, 0.0))
     assert len(model.versions) == 2 and len(model.transitions) == 1
     assert stats.features == {"Building": 4, "BuildingPart": 5}
+    assert roots[0].label == "Building A"                   # gml:name already says "Building"
     assert stats.max_planarity_deviation_m > 0.01           # real data is not exactly planar
 
 

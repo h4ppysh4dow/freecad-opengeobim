@@ -3,7 +3,7 @@
 import FreeCAD
 import FreeCADGui
 
-from .paths import ICON, ICON_VERSION
+from .paths import ICON, ICON_CHECK, ICON_SPEC, ICON_VERSION
 
 
 class ImportCityGML:
@@ -83,7 +83,61 @@ class ShowVersion:
             versions.show(holder, version)
 
 
+class CheckReport:
+    """Table of what the checks found while importing."""
+
+    def GetResources(self):
+        return {
+            "Pixmap": ICON_CHECK,
+            "MenuText": "Check report...",
+            "ToolTip": "Show what the checks found in the imported CityGML models",
+        }
+
+    def IsActive(self):
+        from .fc_document import CHECK_REPORT_PROPERTY
+        doc = FreeCAD.ActiveDocument
+        return doc is not None and any(
+            CHECK_REPORT_PROPERTY in o.PropertiesList for o in doc.Objects)
+
+    def Activated(self):
+        from . import check_dialog
+        check_dialog.show(FreeCAD.ActiveDocument)
+
+
+class OpenSpecification:
+    """Open the entry of the CityGML standard for the selected object in the web browser."""
+
+    def GetResources(self):
+        return {
+            "Pixmap": ICON_SPEC,
+            "MenuText": "Open specification",
+            "ToolTip": "Open the CityGML standard at the class of the selected object "
+                       "(opens docs.ogc.org or portal.ogc.org in the web browser)",
+        }
+
+    def IsActive(self):
+        from . import links
+        selection = FreeCADGui.Selection.getSelection()
+        return len(selection) == 1 and links.specification_url(selection[0]) is not None
+
+    def Activated(self):
+        from PySide import QtCore, QtGui
+
+        from . import links
+        url = links.specification_url(FreeCADGui.Selection.getSelection()[0])
+        FreeCAD.Console.PrintMessage("openGeoBIM: opening %s\n" % url)
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl(url))
+
+
+COMMANDS = (
+    ("OpenGeoBIM_ImportCityGML", ImportCityGML),
+    ("OpenGeoBIM_ShowVersion", ShowVersion),
+    ("OpenGeoBIM_CheckReport", CheckReport),
+    ("OpenGeoBIM_OpenSpecification", OpenSpecification),
+)
+
+
 def register():
-    FreeCADGui.addCommand("OpenGeoBIM_ImportCityGML", ImportCityGML())
-    FreeCADGui.addCommand("OpenGeoBIM_ShowVersion", ShowVersion())
-    return ["OpenGeoBIM_ImportCityGML", "OpenGeoBIM_ShowVersion"]
+    for name, command in COMMANDS:
+        FreeCADGui.addCommand(name, command())
+    return [name for name, _ in COMMANDS]

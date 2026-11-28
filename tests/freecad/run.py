@@ -196,6 +196,46 @@ class ImportTest(unittest.TestCase):
         self.assertEqual([m.GmlId for m in version.Members], ["B_A"])
         self.assertTrue(by_gml_id(self.doc, "B_A_ws").Shape.isValid())
 
+    def test_findings_are_attached_to_features_and_stored_in_the_report(self):
+        from freecad.opengeobim.citygml.checks import Settings
+        report = self.importer.import_citygml(
+            fixture("ogc/historicalSuccession_CityGML_3.0_LOD2_Versioning.gml"), self.doc,
+            self.scene.Options(), Settings())
+        n = report["checks"]["non-planar-polygon"]
+        self.assertGreater(n, 0)
+        stored = json.loads(self.root().CheckReport)
+        self.assertEqual((stored["counts"], stored["stored"]), (report["checks"], n))
+        rule, feature_id, _object_id, message, value = stored["findings"][0]
+        self.assertEqual(rule, "non-planar-polygon")
+        feature = by_gml_id(self.doc, feature_id)
+        self.assertIn(message, feature.CheckFindings)
+        self.assertGreater(value, 0.01)
+        attached = sum(len(o.CheckFindings) for o in self.doc.Objects
+                       if "CheckFindings" in o.PropertiesList)
+        self.assertEqual(attached, n)
+
+    def test_clean_file_has_an_empty_check_report(self):
+        report = self.run_import("v3_versions_interior.gml")
+        self.assertEqual(report["checks"], {})
+        self.assertEqual(json.loads(self.root().CheckReport)["findings"], [])
+        self.assertFalse(any("CheckFindings" in o.PropertiesList for o in self.doc.Objects))
+
+    def test_specification_links_for_objects(self):
+        from freecad.opengeobim import links
+        base = "https://docs.ogc.org/is/20-010/20-010.html"
+        self.run_import("v3_versions_interior.gml")
+        self.assertEqual(links.specification_url(by_gml_id(self.doc, "B_A_r0")),
+                         base + "#BuildingRoom-section")
+        self.assertEqual(links.specification_url(by_gml_id(self.doc, "B_A_ws")),
+                         base + "#WallSurface-section")
+        self.assertEqual(links.specification_url(by_gml_id(self.doc, "V_A")),
+                         base + "#Version-section")
+        self.assertEqual(links.specification_url(self.root()), base + "#CityModel-section")
+        box = self.doc.addObject("Part::Feature", "Foreign")
+        self.assertIsNone(links.specification_url(box))
+        self.run_import("v1_lod2_xlink_solid.gml")
+        self.assertTrue(links.specification_url(by_gml_id(self.doc, "B1")).endswith("28802"))
+
     def test_surface_objects_preference(self):
         params = FreeCAD.ParamGet(self.importer.PARAMETERS)
         small = fixture("v1_lod2_xlink_solid.gml")

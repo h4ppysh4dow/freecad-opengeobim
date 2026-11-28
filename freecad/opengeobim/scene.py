@@ -333,7 +333,12 @@ def _feature_node(f: Feature, origin: ProjectOrigin, stats: PlanStats, options: 
 
     stats.features[f.type] = stats.features.get(f.type, 0) + 1
     title = f.names[0] if f.names else (None if f.id_generated else f.id)
-    label = f.type if not title else "%s %s" % (f.type, title)
+    if not title:
+        label = f.type
+    elif title.lower().startswith(f.type.lower()):
+        label = title                        # "Building A", not "Building Building A"
+    else:
+        label = "%s %s" % (f.type, title)
     return FeatureNode(identifier(f.id, f.type), label, f.id, f.type, props, shapes)
 
 

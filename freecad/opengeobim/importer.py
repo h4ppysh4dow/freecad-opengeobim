@@ -9,12 +9,13 @@ from __future__ import annotations
 import dataclasses
 import os
 import time
-from typing import Optional
+from typing import Dict, List, Optional
 
 import FreeCAD
 
 from . import __version__
 from .citygml import CityModel, stream
+from .citygml.checks import RULES, Checker, Finding, Settings, count_by_rule
 from .citygml.geometry import ProjectOrigin, snap_origin
 from .fc_document import ModelBuilder, existing_origin
 from .scene import Options, PlanStats, first_point, plan_group
@@ -24,6 +25,7 @@ ORIGIN_GRID_M = 1000.0
 # Single precision in the 3D view resolves about 1 mm at 10 km from the origin.
 FAR_FROM_ORIGIN_M = 10000.0
 PROGRESS_EVERY = 500
+MAX_STORED_FINDINGS = 5000              # the check report keeps at most this many rows
 
 
 # Whole tiles with one object per surface need several GB of memory in the GUI
@@ -50,6 +52,21 @@ def options_from_preferences(filename: Optional[str] = None) -> Options:
     return Options(merge_surfaces=mode == "merged", solids=params.GetBool("BuildSolids", False))
 
 
+def check_settings_from_preferences() -> Settings:
+    """``PlanarityTolerance`` in metres; ``CheckAreaAttribute`` names a generic attribute with
+    a surface area in m² to compare with the geometry (``Flaeche`` in German AdV LoD2 data)."""
+    params = FreeCAD.ParamGet(PARAMETERS)
+    return Settings(planarity_tolerance_m=params.GetFloat("PlanarityTolerance", 0.01),
+                    area_attribute=params.GetString("CheckAreaAttribute", "Flaeche") or None)
+
+
+def _by_feature(findings: List[Finding]) -> Dict[str, List[str]]:
+    out: Dict[str, List[str]] = {}
+    for f in findings:
+        out.setdefault(f.feature_id, []).append(f.message)
+    return out
+
+
 def _choose_origin(doc, model: CityModel, group) -> ProjectOrigin:
     origin = existing_origin(doc)
     if origin is not None:
@@ -60,13 +77,16 @@ def _choose_origin(doc, model: CityModel, group) -> ProjectOrigin:
     return snap_origin(point, ORIGIN_GRID_M)
 
 
-def import_citygml(filename: str, doc, options: Optional[Options] = None) -> dict:
+def import_citygml(filename: str, doc, options: Optional[Options] = None,
+                   check_settings: Optional[Settings] = None) -> dict:
     """Import ``filename`` into ``doc`` and return the import report."""
     options = options or options_from_preferences(filename)
     started = time.time()
     model = CityModel()
     stats = PlanStats()
     builder = None
+    checker = Checker(check_settings or check_settings_from_preferences())
+    findings: List[Finding] = []
     warnings = []
     count = 0
     for group in stream(filename, model):
@@ -79,8 +99,11 @@ def import_citygml(filename: str, doc, options: Optional[Options] = None) -> dic
                     "The data lies more than %d km from the origin of this document; "
                     "the 3D view may show jitter. Import it into a new document."
                     % (FAR_FROM_ORIGIN_M / 1000))
+        found = checker.add_group(group)
+        findings.extend(found)
+        by_feature = _by_feature(found)
         for node in plan_group(group, builder.origin, options, stats):
-            builder.add(node)
+            builder.add(node, findings=by_feature)
         count += 1
         if count % PROGRESS_EVERY == 0:
             FreeCAD.Console.PrintMessage("openGeoBIM: %d city objects ...\n" % count)
@@ -89,6 +112,19 @@ def import_citygml(filename: str, doc, options: Optional[Options] = None) -> dic
                                _choose_origin(doc, model, ()))
     builder.set_header(model)
     builder.add_versions(model)
+    late = checker.finish(model)
+    findings.extend(late)
+    for feature_id, messages in _by_feature(late).items():
+        if feature_id:
+            builder.add_findings(feature_id, messages)
+    counts = count_by_rule(findings)
+    builder.set_check_report({
+        "settings": dataclasses.asdict(checker.settings),
+        "counts": counts,
+        "stored": min(len(findings), MAX_STORED_FINDINGS),
+        "findings": [[f.rule, f.feature_id, f.object_id, f.message, f.value]
+                     for f in findings[:MAX_STORED_FINDINGS]],
+    })
 
     report = {
         "importer": "openGeoBIM %s" % __version__,
@@ -102,6 +138,7 @@ def import_citygml(filename: str, doc, options: Optional[Options] = None) -> dic
         "shapes": dataclasses.asdict(builder.shape_stats),
         "versions": len(model.versions),
         "version_transitions": len(model.transitions),
+        "checks": counts,
         "skipped_elements": dict(model.skipped),
         "warnings": warnings,
     }
@@ -133,6 +170,8 @@ def _print_summary(report: dict) -> None:
     if report["skipped_elements"]:
         problems.append("not imported: " + ", ".join(
             "%s (%d)" % kv for kv in sorted(report["skipped_elements"].items())))
+    for rule, n in sorted(report["checks"].items()):
+        problems.append("check: %d x %s" % (n, RULES[rule].title))
     for text in problems + report["warnings"]:
         FreeCAD.Console.PrintWarning("openGeoBIM: %s\n" % text)
 

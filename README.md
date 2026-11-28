@@ -21,8 +21,23 @@ them city models: the semantics.
 - CityGML 3.0 **versions and version transitions** are imported as objects that
   link their member features. *openGeoBIM > Show version...* shows one version
   and hides the others.
+- **Checks** run during the import: unresolved geometry references, degenerate
+  and non-planar polygons, solids that are not closed, duplicate ids, version
+  members and related objects that are missing, and an area attribute that
+  differs from the geometry. *openGeoBIM > Check report...* lists the findings;
+  a double-click selects the feature, which also carries its findings in the
+  property `CheckFindings`. These are consistency checks, not a schema
+  validation (use for example `citygml-tools validate` for that).
+- *openGeoBIM > Open specification* opens the entry of the CityGML standard for
+  the class of the selected object.
 - An import report (property `ImportReport` of the root group and the report
   view) says what was read, what was built and what was *not* imported.
+
+## Network access
+
+The add-on itself does not connect to anything. *Open specification* hands an
+address on `docs.ogc.org` (CityGML 3.0) or `portal.ogc.org` (1.0, 2.0) to your
+web browser, and only when you click it.
 
 Saved documents open without the add-on: only standard FreeCAD objects are used.
 
@@ -58,6 +73,8 @@ Set under *Tools > Edit parameters*, group
 | Parameter | Default | Effect |
 | --- | --- | --- |
 | `SurfaceObjects` (text) | `auto` | `each`: one object per thematic surface, with its attributes. `merged`: one object per surface type of a feature; far fewer objects, per-surface attributes are dropped, the surface ids are kept. `auto`: `merged` for files of 20 MB and more. |
+| `PlanarityTolerance` (number) | 0.01 | Polygons deviating more than this many metres from their best-fit plane are reported. |
+| `CheckAreaAttribute` (text) | `Flaeche` | Generic attribute holding a surface area in m², compared with the geometry (German AdV LoD2 data use `Flaeche`). Empty: no comparison. |
 | `BuildSolids` (boolean) | false | Also build closed solids for `lodXSolid` geometries whose faces are already shown as thematic surfaces (hidden; gives the volume). |
 
 A 61 MB LoD2 tile (4033 buildings) needs about 50 s and 3.3 GB of memory

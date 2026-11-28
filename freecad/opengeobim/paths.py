@@ -5,3 +5,5 @@ import os
 ICONS = os.path.join(os.path.dirname(__file__), "resources", "icons")
 ICON = os.path.join(ICONS, "opengeobim.svg")
 ICON_VERSION = os.path.join(ICONS, "opengeobim_version.svg")
+ICON_CHECK = os.path.join(ICONS, "opengeobim_check.svg")
+ICON_SPEC = os.path.join(ICONS, "opengeobim_spec.svg")
