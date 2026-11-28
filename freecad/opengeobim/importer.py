@@ -26,10 +26,28 @@ FAR_FROM_ORIGIN_M = 10000.0
 PROGRESS_EVERY = 500
 
 
-def options_from_preferences() -> Options:
+# Whole tiles with one object per surface need several GB of memory in the GUI
+# (measured: 61 MB LoD2 tile, 45 735 objects, 8.6 GB), merged about a third.
+AUTO_MERGE_BYTES = 20 * 1024 * 1024
+
+
+def options_from_preferences(filename: Optional[str] = None) -> Options:
+    """Options from the user parameters.
+
+    ``SurfaceObjects``: ``each`` (one object per thematic surface), ``merged``
+    (one per surface type of a feature) or ``auto`` (default): ``merged`` for
+    files of 20 MB and more, ``each`` below.
+    """
     params = FreeCAD.ParamGet(PARAMETERS)
-    return Options(merge_surfaces=params.GetBool("MergeSurfaces", False),
-                   solids=params.GetBool("BuildSolids", False))
+    mode = params.GetString("SurfaceObjects", "auto")
+    if mode == "auto":
+        big = filename is not None and os.path.getsize(filename) >= AUTO_MERGE_BYTES
+        mode = "merged" if big else "each"
+        if big:
+            FreeCAD.Console.PrintMessage(
+                "openGeoBIM: large file, surfaces are merged per type (parameter "
+                "SurfaceObjects = each keeps one object per surface)\n")
+    return Options(merge_surfaces=mode == "merged", solids=params.GetBool("BuildSolids", False))
 
 
 def _choose_origin(doc, model: CityModel, group) -> ProjectOrigin:
@@ -44,7 +62,7 @@ def _choose_origin(doc, model: CityModel, group) -> ProjectOrigin:
 
 def import_citygml(filename: str, doc, options: Optional[Options] = None) -> dict:
     """Import ``filename`` into ``doc`` and return the import report."""
-    options = options or options_from_preferences()
+    options = options or options_from_preferences(filename)
     started = time.time()
     model = CityModel()
     stats = PlanStats()
@@ -119,15 +137,29 @@ def _print_summary(report: dict) -> None:
         FreeCAD.Console.PrintWarning("openGeoBIM: %s\n" % text)
 
 
-def _fit_view() -> None:
+def _fit_view(doc) -> None:
+    """Isometric view of the whole model in the document's own 3D view.
+
+    Addresses the view of ``doc`` directly: the active tab may be something
+    else (for example the start page) while the file is being opened.
+    """
     if not FreeCAD.GuiUp:
         return
     import FreeCADGui
+    gui_doc = FreeCADGui.getDocument(doc.Name)
+    views = gui_doc.mdiViewsOfType("Gui::View3DInventor") if gui_doc is not None else []
+    # With navigation animations on, the camera turns over the next frames and
+    # fitAll() would fit the model for the old orientation (the view ends up
+    # empty). Switch the animation off for these two calls only.
+    params = FreeCAD.ParamGet("User parameter:BaseApp/Preferences/View")
+    animated = params.GetBool("UseNavigationAnimations", True)
+    params.SetBool("UseNavigationAnimations", False)
     try:
-        FreeCADGui.activeDocument().activeView().viewIsometric()
-        FreeCADGui.SendMsgToActiveView("ViewFit")
-    except Exception:                       # no 3D view (e.g. another view type is active)
-        pass
+        for view in views:
+            view.viewIsometric()
+            view.fitAll()
+    finally:
+        params.SetBool("UseNavigationAnimations", animated)
 
 
 def open(filename: str):                    # noqa: A001 - name required by FreeCAD
@@ -136,7 +168,7 @@ def open(filename: str):                    # noqa: A001 - name required by Free
     doc = FreeCAD.newDocument(name)
     doc.Label = name
     import_citygml(filename, doc)
-    _fit_view()
+    _fit_view(doc)
     return doc
 
 
@@ -147,4 +179,4 @@ def insert(filename: str, docname: str) -> None:
     except NameError:
         doc = FreeCAD.newDocument(docname)
     import_citygml(filename, doc)
-    _fit_view()
+    _fit_view(doc)

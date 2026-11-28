@@ -23,10 +23,12 @@ LocalPolygon = List[LocalRing]          # [exterior, *interiors]
 
 INT32_MAX = 2 ** 31 - 1
 
-GROUP_CORE = "CityGML"
-GROUP_ATTRIBUTES = "CityGML attributes"
-GROUP_GENERIC = "CityGML generic attributes"
-GROUP_RELATIONS = "CityGML relations"
+# FreeCAD's property editor splits group and property names at capital letters
+# ("CityGML" would read "City GML"), so the names are plain words.
+GROUP_CORE = "Semantics"
+GROUP_ATTRIBUTES = "Attributes"
+GROUP_GENERIC = "Generic attributes"
+GROUP_RELATIONS = "Relations"
 
 
 @dataclass
@@ -68,6 +70,7 @@ class ShapeNode:
     props: List[Prop] = field(default_factory=list)
     solid: bool = False                    # try to sew the faces into a closed solid
     visible: bool = True
+    encloses: bool = False                 # features with geometry lie inside (rooms …)
 
 
 @dataclass
@@ -94,13 +97,13 @@ class PlanStats:
 # ---------------------------------------------------------------- values
 
 def _prop(names: UniqueNames, raw_name: str, value: Any, group: str,
-          prefix: str = "", uom: Optional[str] = None,
+          uom: Optional[str] = None,
           kind_hint: Optional[str] = None) -> Optional[Prop]:
     """Typed property for an attribute value; ``None`` values are skipped."""
     if value is None:
         return None
     doc = raw_name if uom is None else "%s [%s]" % (raw_name, uom)
-    if kind_hint and kind_hint != "string":
+    if kind_hint:
         doc += " (%s)" % kind_hint
     if isinstance(value, bool):
         kind, out = "bool", value
@@ -118,7 +121,7 @@ def _prop(names: UniqueNames, raw_name: str, value: Any, group: str,
         kind, out = "strings", [_scalar_text(v) for v in value]
     else:                                   # nested structure: keep it losslessly as JSON
         kind, out = "string", json.dumps(_plain(value), ensure_ascii=False, sort_keys=True)
-    return Prop(names.claim(property_name(raw_name, prefix)), kind, out, group, doc)
+    return Prop(names.claim(property_name(raw_name)), kind, out, group, doc)
 
 
 def _scalar_text(v: Any) -> str:
@@ -159,8 +162,8 @@ def _common_props(obj, names: UniqueNames, type_prop: str) -> List[Prop]:
     for key, value in obj.attributes.items():
         props.append(_prop(names, key, value, GROUP_ATTRIBUTES, uom=obj.uoms.get(key)))
     for key, ga in obj.generic_attributes.items():
-        props.append(_prop(names, key, ga.value, GROUP_GENERIC, prefix="Gen_",
-                           uom=ga.uom, kind_hint=ga.type))
+        props.append(_prop(names, key, ga.value, GROUP_GENERIC, uom=ga.uom,
+                           kind_hint="generic " + ga.type))
     if obj.external_references:
         refs = [" | ".join(x for x in (r.information_system, r.relation_type, r.target) if x)
                 for r in obj.external_references]
@@ -311,7 +314,7 @@ def _feature_node(f: Feature, origin: ProjectOrigin, stats: PlanStats, options: 
         props.append(Prop(names.claim("Addresses"), "strings",
                           [_address_text(a) for a in f.addresses], GROUP_CORE, "core:address"))
     for rel, targets in f.relations.items():
-        props.append(Prop(names.claim(property_name(rel, "Rel_")), "strings", list(targets),
+        props.append(Prop(names.claim(property_name(rel)), "strings", list(targets),
                           GROUP_RELATIONS, "%s (gml:id of the referenced objects)" % rel))
 
     if options.merge_surfaces:
@@ -352,7 +355,24 @@ def plan_group(group: Sequence[Feature], origin: ProjectOrigin, options: Optiona
         nodes[f.id] = node
         parent = nodes.get(f.parent) if f.parent else None
         (parent.children if parent is not None else roots).append(node)
+    for root in roots:
+        _mark_enclosing(root)
     return roots
+
+
+def _mark_enclosing(node: FeatureNode) -> bool:
+    """Flag the shapes of features that contain other geometry; returns "has geometry".
+
+    A building's outer shell would hide its storeys and rooms, so the view
+    draws enclosing shapes transparent.
+    """
+    inside = False
+    for child in node.children:
+        inside = _mark_enclosing(child) or inside
+    if inside:
+        for shape in node.shapes:
+            shape.encloses = True
+    return inside or any(shape.polygons for shape in node.shapes)
 
 
 def first_point(group: Sequence[Feature]) -> Optional[Tuple[float, float, float]]:

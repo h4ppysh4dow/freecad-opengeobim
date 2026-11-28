@@ -19,7 +19,8 @@ them city models: the semantics.
   rooms belong to a building unit). The original attribute name and unit are in
   the property tooltip.
 - CityGML 3.0 **versions and version transitions** are imported as objects that
-  link their member features.
+  link their member features. *openGeoBIM > Show version...* shows one version
+  and hides the others.
 - An import report (property `ImportReport` of the root group and the report
   view) says what was read, what was built and what was *not* imported.
 
@@ -56,8 +57,11 @@ Set under *Tools > Edit parameters*, group
 
 | Parameter | Default | Effect |
 | --- | --- | --- |
-| `MergeSurfaces` | false | One object per surface type of a feature instead of one per surface. Far fewer objects for whole tiles; per-surface attributes are dropped, the surface ids are kept. |
-| `BuildSolids` | false | Also build closed solids for `lodXSolid` geometries whose faces are already shown as thematic surfaces (hidden; gives the volume). |
+| `SurfaceObjects` (text) | `auto` | `each`: one object per thematic surface, with its attributes. `merged`: one object per surface type of a feature; far fewer objects, per-surface attributes are dropped, the surface ids are kept. `auto`: `merged` for files of 20 MB and more. |
+| `BuildSolids` (boolean) | false | Also build closed solids for `lodXSolid` geometries whose faces are already shown as thematic surfaces (hidden; gives the volume). |
+
+A 61 MB LoD2 tile (4033 buildings) needs about 50 s and 3.3 GB of memory
+merged, and 107 s and 8.6 GB with one object per surface.
 
 From Python:
 

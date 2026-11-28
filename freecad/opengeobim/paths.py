@@ -2,4 +2,6 @@
 """Locations of bundled resources."""
 import os
 
-ICON = os.path.join(os.path.dirname(__file__), "resources", "icons", "opengeobim.svg")
+ICONS = os.path.join(os.path.dirname(__file__), "resources", "icons")
+ICON = os.path.join(ICONS, "opengeobim.svg")
+ICON_VERSION = os.path.join(ICONS, "opengeobim_version.svg")

@@ -41,7 +41,7 @@ def test_v1_tree_properties_and_local_coordinates():
     assert p["FeatureType"].value == "bldg:Building"
     assert (p["MeasuredHeight"].kind, p["StoreysAboveGround"].kind) == ("float", "int")
     assert p["MeasuredHeight"].doc == "measuredHeight [m]" or "measuredHeight" in p["MeasuredHeight"].doc
-    assert p["Gen_Methode"].kind == "int" and p["Gen_HoeheDach"].kind == "float"
+    assert p["Methode"].kind == "int" and p["HoeheDach"].kind == "float"
     assert p["Addresses"].kind == "strings" and p["Addresses"].value
 
     assert [s.semantic_type for s in b1.shapes] == [
@@ -111,7 +111,7 @@ def test_v3_interior_tree_relations_and_versions():
     storey = next(n for n in walk([building_a]) if n.type == "Storey")
     assert [c.label for c in storey.children] == ["BuildingRoom Wohnen", "BuildingRoom Schlafen"]
     unit = next(n for n in walk([building_a]) if n.type == "BuildingUnit")
-    assert props(unit)["Rel_BuildingRoom"].kind == "strings"
+    assert props(unit)["BuildingRoom"].kind == "strings"
     wall = next(n for n in walk([building_a]) if n.type == "BuildingConstructiveElement")
     assert props(wall)["IsStructuralElement"].kind == "bool"
     assert stats.unresolved_refs == 0
@@ -158,8 +158,8 @@ def test_attribute_values_become_typed_properties_without_loss():
     assert json.loads(p["Nested"].value) == {"a": [1, 2]}
     assert "None" not in p
     assert p["Flaeche"].doc == "Fläche [m2]"
-    assert p["Gen_Label"].value == "generic"
-    assert json.loads(p["Gen_Set"].value) == {"x": {"value": 1.0, "uom": "m"}}
+    assert p["Label_3"].value == "generic" and "generic string" in p["Label_3"].doc
+    assert json.loads(p["Set"].value) == {"x": {"value": 1.0, "uom": "m"}}
     assert len({q.name for q in node.props}) == len(node.props)
 
 
@@ -182,3 +182,14 @@ def test_import_type_is_registered_for_gml_only():
     if hasattr(FreeCAD, "registered_import_types"):
         assert FreeCAD.registered_import_types == [
             ("CityGML (*.gml)", "freecad.opengeobim.importer")]
+
+
+def test_shapes_around_interior_features_are_flagged_as_enclosing():
+    _, _, roots = plan("v3_versions_interior.gml")
+    building_e, building_a = roots
+    assert not any(s.encloses for s in building_e.shapes)      # no interior
+    assert all(s.encloses for s in building_a.shapes)          # rooms inside
+    rooms = [n for n in walk([building_a]) if n.type == "BuildingRoom"]
+    assert not any(s.encloses for r in rooms for s in r.shapes)
+    wall = next(n for n in walk([building_a]) if n.type == "BuildingConstructiveElement")
+    assert all(s.encloses for s in wall.shapes)                # contains the window

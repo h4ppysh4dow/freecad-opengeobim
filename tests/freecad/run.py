@@ -57,7 +57,7 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(b1.Label, "Building B1")
         self.assertIsInstance(b1.MeasuredHeight, float)
         self.assertIsInstance(b1.StoreysAboveGround, int)
-        self.assertEqual(b1.getGroupOfProperty("MeasuredHeight"), "CityGML attributes")
+        self.assertEqual(b1.getGroupOfProperty("MeasuredHeight"), "Attributes")
         self.assertIn("ReadOnly", b1.getEditorMode("MeasuredHeight"))
         self.assertEqual(len(b1.Group), 6)
         for surface in b1.Group:
@@ -129,7 +129,38 @@ class ImportTest(unittest.TestCase):
         storey = by_gml_id(self.doc, "B_A_st0")
         self.assertEqual([o.GmlId for o in storey.Group], ["B_A_r0", "B_A_r1"])
         unit = by_gml_id(self.doc, "B_A_unit1")
-        self.assertEqual(unit.Rel_BuildingRoom, ["B_A_r0", "B_A_r1"])
+        self.assertEqual(unit.BuildingRoom, ["B_A_r0", "B_A_r1"])
+
+    def test_show_version_toggles_members_and_keeps_default_hidden(self):
+        from freecad.opengeobim import versions
+        self.run_import("v3_versions_interior.gml")
+        (holder,) = versions.holders(self.doc)
+        by_tag = {v.Tags[0]: v for v in versions.versions_of(holder)}
+        e, a = by_gml_id(self.doc, "B_E"), by_gml_id(self.doc, "B_A")
+        room = by_gml_id(self.doc, "B_A_r0")
+        versions.show(holder, by_tag["E"])
+        self.assertEqual((e.Visibility, a.Visibility, room.Visibility), (True, False, False))
+        self.assertFalse(any(o.Visibility for o in room.Group))
+        self.assertEqual(holder.ActiveVersion, "V_E")
+        versions.show(holder, by_tag["A"])
+        self.assertEqual((e.Visibility, a.Visibility, room.Visibility), (False, True, True))
+        self.assertEqual(versions.holder_of(by_tag["A"]).Name, holder.Name)
+        versions.show(holder, None)
+        self.assertTrue(e.Visibility and a.Visibility)
+        self.assertEqual(holder.ActiveVersion, "")
+
+    def test_default_hidden_shapes_stay_hidden_when_a_version_is_shown(self):
+        from freecad.opengeobim import versions
+        self.run_import("ogc/historicalSuccession_CityGML_3.0_LOD2_Versioning.gml", solids=True)
+        (holder,) = versions.holders(self.doc)
+        first, second = versions.versions_of(holder)
+        versions.show(holder, second)
+        versions.show(holder, first)
+        solids = [o for o in self.doc.Objects if getattr(o, "GeometryProperty", "") == "lod2Solid"]
+        self.assertTrue(solids and all(o.HiddenByDefault and not o.Visibility for o in solids))
+        shown = [m.GmlId for m in first.Members]
+        for member in second.Members:
+            self.assertEqual(member.Visibility, member.GmlId in shown)
 
     def test_ogc_examples(self):
         report = self.run_import("ogc/BuildingUnits_Storeys_xlink.gml")
@@ -139,7 +170,6 @@ class ImportTest(unittest.TestCase):
         shapes = report["shapes"]
         self.assertEqual(shapes["faces_failed"], 0)
         self.assertGreater(shapes["faces_fitted"], 0)           # real, slightly non-planar data
-        print("OGC-LYON", shapes)
         self.assertEqual(report["version_transitions"], 1)
         transition = [o for o in self.doc.Objects if "TransitionType" in o.PropertiesList][0]
         self.assertEqual(transition.TransitionType, "historicalSuccession")
@@ -165,6 +195,20 @@ class ImportTest(unittest.TestCase):
         version = by_gml_id(self.doc, "V_A")
         self.assertEqual([m.GmlId for m in version.Members], ["B_A"])
         self.assertTrue(by_gml_id(self.doc, "B_A_ws").Shape.isValid())
+
+    def test_surface_objects_preference(self):
+        params = FreeCAD.ParamGet(self.importer.PARAMETERS)
+        small = fixture("v1_lod2_xlink_solid.gml")
+        try:
+            self.assertFalse(self.importer.options_from_preferences(small).merge_surfaces)
+            params.SetString("SurfaceObjects", "merged")
+            self.assertTrue(self.importer.options_from_preferences(small).merge_surfaces)
+            params.SetString("SurfaceObjects", "auto")
+            limit, self.importer.AUTO_MERGE_BYTES = self.importer.AUTO_MERGE_BYTES, 1
+            self.assertTrue(self.importer.options_from_preferences(small).merge_surfaces)
+            self.importer.AUTO_MERGE_BYTES = limit
+        finally:
+            params.RemString("SurfaceObjects")
 
     def test_open_and_insert_entry_points(self):
         doc = self.importer.open(fixture("v1_lod2_xlink_solid.gml"))

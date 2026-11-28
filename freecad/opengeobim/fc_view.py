@@ -22,6 +22,8 @@ STYLE = {
 }
 DEFAULT_SURFACE = ((0.70, 0.70, 0.70), 0)
 DEFAULT_GEOMETRY = ((0.75, 0.75, 0.70), 0)
+ENCLOSING_TRANSPARENCY = 75             # shells around rooms and other interior features
+EDGE_SHADE = 0.55                       # outline = darker shade of the face colour
 
 
 def style(obj, node: ShapeNode) -> None:
@@ -33,4 +35,7 @@ def style(obj, node: ShapeNode) -> None:
     color, transparency = STYLE.get(
         node.semantic_type, DEFAULT_SURFACE if node.role == "surface" else DEFAULT_GEOMETRY)
     view.ShapeColor = color
-    view.Transparency = transparency
+    view.Transparency = max(transparency, ENCLOSING_TRANSPARENCY) if node.encloses else transparency
+    # Black outlines turn a whole city tile black when zoomed out.
+    view.LineColor = tuple(c * EDGE_SHADE for c in color)
+    view.LineWidth = 1.0

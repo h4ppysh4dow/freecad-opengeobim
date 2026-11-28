@@ -27,7 +27,7 @@ PROPERTY_TYPE = {
     "strings": "App::PropertyStringList",
 }
 GROUP_GEOREF = "Georeference"
-GROUP_VERSION = "CityGML versioning"
+GROUP_VERSION = "Versioning"
 ROOT_MARKER = "OriginEasting"           # property that identifies a root group
 
 
@@ -93,7 +93,11 @@ class ModelBuilder:
             add_property(obj, "float", "ComputedVolume", GROUP_CORE,
                          "volume in m³, computed from the geometry (0 if not closed)",
                          volume or 0.0)
-        obj.Visibility = node.visible
+        if not node.visible:
+            add_property(obj, "bool", "HiddenByDefault", GROUP_CORE,
+                         "a more detailed representation of the same feature is shown instead",
+                         True)
+            obj.Visibility = False
         fc_view.style(obj, node)
         group.addObject(obj)
 
@@ -111,6 +115,8 @@ class ModelBuilder:
             return
         holder = self.doc.addObject("App::DocumentObjectGroup", "Versions")
         holder.Label = "Versions"
+        add_property(holder, "string", "ActiveVersion", GROUP_VERSION,
+                     "gml:id of the version currently shown (empty: all versions)", "")
         self.root.addObject(holder)
         version_objects: Dict[str, object] = {}
         for v in model.versions:
