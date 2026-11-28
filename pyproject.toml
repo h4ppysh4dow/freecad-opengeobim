@@ -7,5 +7,18 @@ license = "LGPL-2.1-or-later"
 requires-python = ">=3.9"
 dependencies = []          # standard library only; FreeCAD provides the rest
 
+# Installable as a plain library (the CityGML core works without FreeCAD):
+#   pip install "git+https://github.com/h4ppysh4dow/freecad-opengeobim@<commit>"
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["freecad*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+"freecad.opengeobim" = ["resources/icons/*.svg"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
