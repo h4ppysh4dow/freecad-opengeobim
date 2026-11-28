@@ -31,6 +31,7 @@ GROUP_VERSION = "Versioning"
 GROUP_CHECKS = "Checks"
 FINDINGS_PROPERTY = "CheckFindings"
 CHECK_REPORT_PROPERTY = "CheckReport"
+INDEX_PROPERTY = "IndexFile"
 ROOT_MARKER = "OriginEasting"           # property that identifies a root group
 
 
@@ -54,11 +55,15 @@ def existing_origin(doc) -> Optional[ProjectOrigin]:
 
 
 class ModelBuilder:
-    def __init__(self, doc, label: str, source: str, origin: ProjectOrigin) -> None:
+    def __init__(self, doc, label: str, source: str, origin: ProjectOrigin, root=None) -> None:
+        """Builds below a new root group, or below ``root`` of an earlier import."""
         self.doc = doc
         self.origin = origin
         self.shape_stats = fc_shapes.ShapeStats()
         self.objects: Dict[str, str] = {}       # feature gml:id -> object name
+        if root is not None:
+            self.root = root
+            return
         self.root = doc.addObject("App::DocumentObjectGroup", "CityModel")
         self.root.Label = label
         add_property(self.root, "string", "SourceFile", GROUP_GEOREF, "imported file", source)
@@ -68,6 +73,12 @@ class ModelBuilder:
                      "project origin in metres: world y = local y + origin", origin.y)
         add_property(self.root, "float", "OriginHeight", GROUP_GEOREF,
                      "project origin in metres: world z = local z + origin", origin.z)
+
+    @classmethod
+    def for_root(cls, root) -> "ModelBuilder":
+        """Builder that adds to the model of an earlier import."""
+        origin = ProjectOrigin(root.OriginEasting, root.OriginNorthing, root.OriginHeight)
+        return cls(root.Document, root.Label, root.SourceFile, origin, root=root)
 
     # ------------------------------------------------------------ features
 
@@ -181,6 +192,10 @@ class ModelBuilder:
             else:
                 found.append(obj)
         return found, missing
+
+    def set_index_file(self, path: str) -> None:
+        add_property(self.root, "string", INDEX_PROPERTY, GROUP_GEOREF,
+                     "index of the source file (semantics and positions of the city objects)", path)
 
     def set_check_report(self, report: dict) -> None:
         add_property(self.root, "string", CHECK_REPORT_PROPERTY, GROUP_CHECKS,

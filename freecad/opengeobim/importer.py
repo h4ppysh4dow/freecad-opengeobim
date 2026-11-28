@@ -7,7 +7,9 @@ file type; ``import_citygml`` is the scriptable API and returns the report.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import os
+import sqlite3
 import time
 from typing import Dict, List, Optional
 
@@ -17,6 +19,7 @@ from . import __version__
 from .citygml import CityModel, stream
 from .citygml.checks import RULES, Checker, Finding, Settings, count_by_rule
 from .citygml.geometry import ProjectOrigin, snap_origin
+from .citygml.index import IndexWriter
 from .fc_document import ModelBuilder, existing_origin
 from .fc_overview import OverviewBuilder
 from .scene import Options, PlanStats, first_point, plan_group
@@ -29,28 +32,31 @@ PROGRESS_EVERY = 500
 MAX_STORED_FINDINGS = 5000              # the check report keeps at most this many rows
 
 
-# Whole tiles with one object per surface need several GB of memory in the GUI
-# (measured: 61 MB LoD2 tile, 45 735 objects, 8.6 GB), merged about a third.
-AUTO_MERGE_BYTES = 20 * 1024 * 1024
+# CAD objects for whole tiles need gigabytes in the GUI (measured: 133 MB LoD2 tile, 5.0 GB
+# merged; four tiles exceed 11 GB), the overview about 0.15 GB per tile (40 tiles: 1.1 GB).
+AUTO_OVERVIEW_BYTES = 20 * 1024 * 1024
 
 
 def options_from_preferences(filename: Optional[str] = None) -> Options:
     """Options from the user parameters.
 
-    ``SurfaceObjects``: ``each`` (one object per thematic surface), ``merged``
-    (one per surface type of a feature) or ``auto`` (default): ``merged`` for
-    files of 20 MB and more, ``each`` below.
+    ``SurfaceObjects``: ``each`` (one CAD object per thematic surface), ``merged`` (one per
+    surface type of a feature), ``overview`` (the whole file as a few meshes; details of
+    single city objects are loaded on demand) or ``auto`` (default): ``overview`` for files
+    of 20 MB and more, ``each`` below.
     """
     params = FreeCAD.ParamGet(PARAMETERS)
     mode = params.GetString("SurfaceObjects", "auto")
     if mode == "auto":
-        big = filename is not None and os.path.getsize(filename) >= AUTO_MERGE_BYTES
-        mode = "merged" if big else "each"
+        big = filename is not None and os.path.getsize(filename) >= AUTO_OVERVIEW_BYTES
+        mode = "overview" if big else "each"
         if big:
             FreeCAD.Console.PrintMessage(
-                "openGeoBIM: large file, surfaces are merged per type (parameter "
-                "SurfaceObjects = each keeps one object per surface)\n")
-    return Options(merge_surfaces=mode == "merged", solids=params.GetBool("BuildSolids", False))
+                "openGeoBIM: large file, shown as an overview. Select buildings and use "
+                "\"Load details\" for their semantics (parameter SurfaceObjects = each "
+                "imports everything as CAD objects).\n")
+    return Options(merge_surfaces=mode == "merged", overview=mode == "overview",
+                   solids=params.GetBool("BuildSolids", False))
 
 
 def check_settings_from_preferences() -> Settings:
@@ -59,6 +65,26 @@ def check_settings_from_preferences() -> Settings:
     params = FreeCAD.ParamGet(PARAMETERS)
     return Settings(planarity_tolerance_m=params.GetFloat("PlanarityTolerance", 0.01),
                     area_attribute=params.GetString("CheckAreaAttribute", "Flaeche") or None)
+
+
+def index_path(filename: str) -> str:
+    """Where the index of a source file is cached (one index per file, reused by all
+    documents; it is rebuilt when the file changes)."""
+    base = FreeCAD.getUserCachePath() if hasattr(FreeCAD, "getUserCachePath") \
+        else FreeCAD.getUserAppDataDir()
+    name = hashlib.sha1(os.path.abspath(filename).encode("utf-8")).hexdigest()[:20]
+    return os.path.join(base, "openGeoBIM", "index", name + ".sqlite")
+
+
+def _open_index_writer(filename: str, warnings: List[str]) -> Optional[IndexWriter]:
+    path = index_path(filename)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        return IndexWriter(path, filename)
+    except (OSError, sqlite3.Error) as error:
+        warnings.append("No index could be written (%s); details cannot be loaded "
+                        "from the overview." % error)
+        return None
 
 
 def _by_feature(findings: List[Finding]) -> Dict[str, List[str]]:
@@ -91,7 +117,8 @@ def import_citygml(filename: str, doc, options: Optional[Options] = None,
     plan_options = dataclasses.replace(options, merge_surfaces=True) if options.overview else options
     checker = Checker(check_settings or check_settings_from_preferences())
     findings: List[Finding] = []
-    warnings = []
+    warnings: List[str] = []
+    index = _open_index_writer(filename, warnings) if options.overview else None
     count = 0
     for group in stream(filename, model):
         if builder is None:
@@ -106,6 +133,8 @@ def import_citygml(filename: str, doc, options: Optional[Options] = None,
         found = checker.add_group(group)
         findings.extend(found)
         by_feature = _by_feature(found)
+        if index is not None:
+            index.add_group(group, found)
         for node in plan_group(group, builder.origin, plan_options, stats):
             if overview is not None:
                 overview.add(node)
@@ -124,6 +153,10 @@ def import_citygml(filename: str, doc, options: Optional[Options] = None,
         builder.add_versions(model)
     late = checker.finish(model)
     findings.extend(late)
+    if index is not None:
+        index.add_findings(late)
+        index.finish(model)
+        builder.set_index_file(index_path(filename))
     for feature_id, messages in _by_feature(late).items():
         if feature_id:
             builder.add_findings(feature_id, messages)

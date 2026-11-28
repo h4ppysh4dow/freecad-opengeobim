@@ -72,13 +72,27 @@ Set under *Tools > Edit parameters*, group
 
 | Parameter | Default | Effect |
 | --- | --- | --- |
-| `SurfaceObjects` (text) | `auto` | `each`: one object per thematic surface, with its attributes. `merged`: one object per surface type of a feature; far fewer objects, per-surface attributes are dropped, the surface ids are kept. `auto`: `merged` for files of 20 MB and more. |
+| `SurfaceObjects` (text) | `auto` | `each`: one CAD object per thematic surface, with its attributes. `merged`: one CAD object per surface type of a feature. `overview`: the whole file as a few meshes, details on demand (see below). `auto`: `overview` for files of 20 MB and more, `each` below. |
 | `PlanarityTolerance` (number) | 0.01 | Polygons deviating more than this many metres from their best-fit plane are reported. |
 | `CheckAreaAttribute` (text) | `Flaeche` | Generic attribute holding a surface area in m², compared with the geometry (German AdV LoD2 data use `Flaeche`). Empty: no comparison. |
 | `BuildSolids` (boolean) | false | Also build closed solids for `lodXSolid` geometries whose faces are already shown as thematic surfaces (hidden; gives the volume). |
 
-A 61 MB LoD2 tile (4033 buildings) needs about 50 s and 3.3 GB of memory
-merged, and 107 s and 8.6 GB with one object per surface.
+## Large data: overview and details
+
+CAD objects for every surface are heavy: a 133 MB LoD2 tile (6141 buildings)
+needs 5 GB of memory in the FreeCAD window, and four such tiles no longer fit
+into 11 GB. Large files are therefore shown as an **overview**: one triangle
+mesh per surface type (roofs, walls, ground). Forty tiles (1.2 GB of CityGML,
+79 000 buildings) load in about 90 s and need 1.1 GB.
+
+The semantics are not lost. While reading, an **index** of the file is written
+(an SQLite file in FreeCAD's cache directory) with every object, its
+attributes, the check findings and the position of each building in the file.
+Choose *openGeoBIM > Load details* and click buildings in the overview (Esc
+ends the pick mode): each clicked building is read again from the source
+file and built as CAD objects with all surfaces and attributes in the group
+"Details"; its facets leave the overview. The source file must stay where
+it was.
 
 From Python:
 

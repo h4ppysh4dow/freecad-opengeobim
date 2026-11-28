@@ -3,7 +3,7 @@
 import FreeCAD
 import FreeCADGui
 
-from .paths import ICON, ICON_CHECK, ICON_SPEC, ICON_VERSION
+from .paths import ICON, ICON_CHECK, ICON_DETAILS, ICON_SPEC, ICON_VERSION
 
 
 class ImportCityGML:
@@ -28,16 +28,61 @@ class ImportCityGML:
         from PySide import QtWidgets
 
         from . import importer
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(
+        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(
             FreeCADGui.getMainWindow(), "Import CityGML", "",
             "CityGML (*.gml *.xml);;All files (*)")
-        if not path:
-            return
+        for path in paths:                   # several files share one document and origin
+            doc = FreeCAD.ActiveDocument
+            if doc is None:
+                importer.open(path)
+            else:
+                importer.insert(path, doc.Name)
+
+
+class LoadDetails:
+    """Load the full semantic model of buildings picked in an overview."""
+
+    def GetResources(self):
+        return {
+            "Pixmap": ICON_DETAILS,
+            "MenuText": "Load details",
+            "ToolTip": "Load buildings of an overview as CAD objects with all surfaces and "
+                       "attributes: loads the selected building, or starts a pick mode in "
+                       "which every click loads one (Esc ends)",
+        }
+
+    def IsActive(self):
+        from . import fc_overview, pick_mode
         doc = FreeCAD.ActiveDocument
-        if doc is None:
-            importer.open(path)
+        return pick_mode.active() or (
+            doc is not None and any(fc_overview.is_overview(o) for o in doc.Objects))
+
+    def Activated(self):
+        from . import details, pick_mode
+        doc = FreeCAD.ActiveDocument
+        view = FreeCADGui.ActiveDocument.ActiveView
+        if not hasattr(view, "getViewDirection"):
+            FreeCAD.Console.PrintError("openGeoBIM: switch to the 3D view first.\n")
+            return
+        if pick_mode.active():
+            pick_mode.toggle(view)
+            return
+        picked = details.picked_features(FreeCADGui.Selection.getSelectionEx(),
+                                         tuple(view.getViewDirection()))
+        created = []
+        try:
+            for root_name, tops in picked.items():
+                created += details.load_details(doc.getObject(root_name), tops)
+        except details.DetailsError as error:
+            FreeCAD.Console.PrintError("openGeoBIM: %s\n" % error)
+            return
+        if created:
+            FreeCADGui.Selection.clearSelection()
+            for obj in created:
+                FreeCADGui.Selection.addSelection(obj)
+            FreeCAD.Console.PrintMessage("openGeoBIM: loaded %s\n" % ", ".join(o.Label for o in created))
         else:
-            importer.insert(path, doc.Name)
+            pick_mode.toggle(view)           # nothing usable selected: let the user click
 
 
 class ShowVersion:
@@ -131,6 +176,7 @@ class OpenSpecification:
 
 COMMANDS = (
     ("OpenGeoBIM_ImportCityGML", ImportCityGML),
+    ("OpenGeoBIM_LoadDetails", LoadDetails),
     ("OpenGeoBIM_ShowVersion", ShowVersion),
     ("OpenGeoBIM_CheckReport", CheckReport),
     ("OpenGeoBIM_OpenSpecification", OpenSpecification),

@@ -307,6 +307,58 @@ class ImportTest(unittest.TestCase):
             self.assertEqual(fc_overview.feature_at_point(roof, centre, (0.3, 0.2, -1.0)), gml_id)
         self.assertIsNone(fc_overview.feature_at_point(roof, (-1e6, -1e6, 0.0), (0.0, 0.0, -1.0)))
 
+    def test_details_are_loaded_from_the_index_and_leave_the_overview(self):
+        from freecad.opengeobim import details, fc_overview
+        self.run_import("ogc/historicalSuccession_CityGML_3.0_LOD2_Versioning.gml", overview=True)
+        root = self.root()
+        self.assertTrue(os.path.exists(root.IndexFile))
+        meshes = {o.SurfaceType: o for o in self.doc.Objects if fc_overview.is_overview(o)}
+        before = {k: (o.Mesh.CountFacets, o.Mesh.Area) for k, o in meshes.items()}
+        top = "BU_69381AL50_2015-01-01"
+        own = {k: fc_overview.facet_range(o, top) for k, o in meshes.items()}
+        (created,) = details.load_details(root, [top])
+        self.assertEqual((created.GmlId, created.FeatureType), (top, "bldg:Building"))
+        self.assertEqual(created.getParentGroup().Label, "Details")
+        self.assertEqual(details.loaded(root), [top])
+        part = by_gml_id(self.doc, "BU_69381AL50_1")
+        self.assertTrue(part.CheckFindings)                     # findings come from the index
+        roofs = [o for o in part.Group if o.SurfaceType.endswith("RoofSurface")]
+        self.assertEqual(len(roofs), 6)
+        self.assertTrue(all(o.Shape.isValid() for o in part.Group if hasattr(o, "Shape")))
+        for kind, mesh in meshes.items():
+            first, end = own[kind]
+            self.assertEqual(mesh.Mesh.CountFacets, before[kind][0] - (end - first))
+            self.assertTrue(mesh.FacetIndexValid)
+            self.assertNotIn(top, mesh.FeatureIds)
+            self.assertIsNone(fc_overview.facet_range(mesh, top))
+            for gml_id in mesh.FeatureIds:                      # the others still map to themselves
+                a, b = fc_overview.facet_range(mesh, gml_id)
+                self.assertEqual({fc_overview.feature_at(mesh, i) for i in range(a, b)}, {gml_id})
+        roof_cad = sum(o.ComputedArea for o in roofs)
+        self.assertAlmostEqual((before["RoofSurface"][1] - meshes["RoofSurface"].Mesh.Area) / MM2_PER_M2,
+                               roof_cad, delta=roof_cad * 2e-3)
+        self.assertEqual(details.load_details(root, [top, None]), [])   # already loaded
+
+    def test_details_report_a_changed_source_in_plain_words(self):
+        import shutil
+        from freecad.opengeobim import details
+        copy = os.path.join(tempfile.mkdtemp(), "copy.gml")
+        shutil.copy(fixture("v1_lod2_xlink_solid.gml"), copy)
+        self.importer.import_citygml(copy, self.doc, self.scene.Options(overview=True))
+        root = self.root()
+        with open(copy, "ab") as fh:
+            fh.write(b"\n")
+        with self.assertRaises(details.DetailsError):
+            details.load_details(root, ["B1"])
+        other = FreeCAD.newDocument("Full")
+        try:
+            self.importer.import_citygml(fixture("v1_lod2_xlink_solid.gml"), other, self.scene.Options())
+            full_root = [o for o in other.Objects if "OriginEasting" in o.PropertiesList][0]
+            with self.assertRaises(details.DetailsError):
+                details.load_details(full_root, ["B1"])
+        finally:
+            FreeCAD.closeDocument(other.Name)
+
     def test_overview_keeps_holes_and_skips_hidden_duplicates(self):
         from freecad.opengeobim import fc_overview
         self.run_import("v1_lod2_xlink_solid.gml", overview=True, solids=True)
@@ -320,13 +372,16 @@ class ImportTest(unittest.TestCase):
         params = FreeCAD.ParamGet(self.importer.PARAMETERS)
         small = fixture("v1_lod2_xlink_solid.gml")
         try:
-            self.assertFalse(self.importer.options_from_preferences(small).merge_surfaces)
+            auto = self.importer.options_from_preferences(small)
+            self.assertEqual((auto.merge_surfaces, auto.overview), (False, False))
             params.SetString("SurfaceObjects", "merged")
             self.assertTrue(self.importer.options_from_preferences(small).merge_surfaces)
+            params.SetString("SurfaceObjects", "overview")
+            self.assertTrue(self.importer.options_from_preferences(small).overview)
             params.SetString("SurfaceObjects", "auto")
-            limit, self.importer.AUTO_MERGE_BYTES = self.importer.AUTO_MERGE_BYTES, 1
-            self.assertTrue(self.importer.options_from_preferences(small).merge_surfaces)
-            self.importer.AUTO_MERGE_BYTES = limit
+            limit, self.importer.AUTO_OVERVIEW_BYTES = self.importer.AUTO_OVERVIEW_BYTES, 1
+            self.assertTrue(self.importer.options_from_preferences(small).overview)
+            self.importer.AUTO_OVERVIEW_BYTES = limit
         finally:
             params.RemString("SurfaceObjects")
 

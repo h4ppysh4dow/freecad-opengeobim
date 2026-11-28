@@ -50,3 +50,4 @@ def style_overview(obj, semantic_type: str) -> None:
     view.ShapeColor = color
     view.Transparency = transparency
     view.DisplayMode = "Shaded"
+    view.Lighting = "Two side"              # polygon orientation varies in real data

@@ -172,3 +172,38 @@ def feature_at_point(obj, point, direction) -> Optional[str]:
         return None
     facet = min(hits, key=lambda i: sum((hits[i][k] - point[k]) ** 2 for k in range(3)))
     return feature_at(obj, facet)
+
+
+def remove_features(obj, feature_ids) -> int:
+    """Take the facets of the given city objects out of an overview mesh; returns how many
+    facets were removed. The remaining facets keep their order, and the bookkeeping is
+    updated to match."""
+    if not is_overview(obj) or not obj.FacetIndexValid:
+        return 0
+    drop = set(feature_ids)
+    ids, starts = obj.FeatureIds, obj.FacetStarts
+    total = obj.Mesh.CountFacets
+    facets: List[int] = []
+    new_ids: List[str] = []
+    new_starts: List[int] = []
+    removed = 0
+    for i, gml_id in enumerate(ids):
+        first = starts[i]
+        end = starts[i + 1] if i + 1 < len(starts) else total
+        if gml_id in drop:
+            facets.extend(range(first, end))
+            removed += end - first
+        else:
+            new_ids.append(gml_id)
+            new_starts.append(first - removed)
+    if not facets:
+        return 0
+    mesh = obj.Mesh.copy()
+    mesh.removeFacets(facets)
+    valid = mesh.CountFacets == total - removed
+    obj.Mesh = mesh
+    obj.FeatureIds = new_ids
+    obj.FacetStarts = new_starts
+    obj.FacetIndexValid = valid
+    obj.Label = "%s (%d objects)" % (obj.SurfaceType, len(new_ids))
+    return removed
